@@ -381,3 +381,34 @@ bool regex_match(const Regex *re, const wchar_t *s, int n)
     }
     return false;
 }
+
+// ------------------------------------------------------------------ the required literal (a prefilter)
+
+static int alt_literal(const Regex *re, const RNode *a, wchar_t *out, int cap)
+{
+    int best = 0, bstart = 0, run = 0, start = 0;
+    for (int k = 0; k <= a->nseq; k++)
+    {
+        const RNode *x = k < a->nseq ? a->seq[k] : NULL;
+        // a character that is there at least once; one that may repeat (a+, a{2,}) ends the run after itself
+        bool lit = x && x->type == R_CHAR && x->min >= 1 && !(re->icase && x->c >= 128);
+        if (lit) { if (!run) start = k; run++; }
+        if (!lit || x->max != 1) { if (run > best) { best = run; bstart = start; } run = 0; }
+    }
+    if (best > cap - 1) best = cap - 1;
+    for (int i = 0; i < best; i++)
+    {
+        wchar_t c = a->seq[bstart + i]->c;
+        out[i] = re->icase && c >= 'A' && c <= 'Z' ? (wchar_t)(c + 32) : c;
+    }
+    out[best] = 0;
+    return best;
+}
+
+int regex_literals(const Regex *re, wchar_t (*out)[64], int max)
+{
+    const RNode *g = re->root;
+    if (!g || g->min < 1 || g->nalts < 1 || g->nalts > max) return 0;
+    for (int k = 0; k < g->nalts; k++) if (alt_literal(re, g->alts[k], out[k], 64) < 2) return 0;
+    return g->nalts;
+}

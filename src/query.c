@@ -17,6 +17,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_M_X64) || defined(_M_IX86)
+#include <emmintrin.h>
+#include <intrin.h>
+#define QES_SSE2 1
+#endif
 #include <wchar.h>
 #include <wctype.h>
 
@@ -29,6 +34,9 @@ typedef struct {
     wchar_t *pat; int len;          // as compared: folded when neither case nor diacritics count
     bool wild, ww, match_case, diacritics;
     Regex *re;
+    wchar_t *need; int nneed;       // wildcards: a run of characters every match has (tested first)
+    wchar_t (*needs)[64]; int nneeds;   // a regex: one run per alternative at its top; a match has one of them
+    bool need_fold;                 // ... looked for in the folded text (a regex that ignores case)
     uint8_t *memo; int nmemo;       // per string id: 0 not known yet, 1 no, 2 yes
 } Pat;
 
@@ -66,7 +74,7 @@ static void node_free(Node *n)
 {
     if (!n) return;
     for (int i = 0; i < n->nkids; i++) node_free(n->kids[i]);
-    xfree(n->kids); xfree(n->pat.pat); xfree(n->pat.memo);
+    xfree(n->kids); xfree(n->pat.pat); xfree(n->pat.need); xfree(n->pat.needs); xfree(n->pat.memo);
     if (n->pat.re) regex_free(n->pat.re);
     xfree(n);
 }
@@ -115,6 +123,10 @@ static bool pat_init(Parser *p, Pat *pt, const wchar_t *v, SearchOptions o)
         wchar_t err[200];
         pt->re = regex_compile(v, !o.match_case, err, 200);
         if (!pt->re) { fail(p, L"%ls", err); return false; }
+        pt->needs = xmalloc(16 * sizeof(*pt->needs));
+        pt->nneeds = regex_literals(pt->re, pt->needs, 16);
+        if (!pt->nneeds) { xfree(pt->needs); pt->needs = NULL; }
+        pt->need_fold = !o.match_case;
         return true;
     }
     pt->pat = wdupn(v, len); pt->len = len;
@@ -127,18 +139,51 @@ static bool pat_init(Parser *p, Pat *pt, const wchar_t *v, SearchOptions o)
         wchar_t *w = xmalloc(((size_t)len + 3) * sizeof(wchar_t));
         swprintf(w, (size_t)len + 3, L"*%ls*", pt->pat);
         xfree(pt->pat); pt->pat = w; pt->len = len + 2;
+        // the longest run without * or ?: a text without it cannot match
+        int best = 0, bs = 0;
+        for (int i = 0, run = 0; i <= pt->len; i++)
+        {
+            if (i < pt->len && pt->pat[i] != '*' && pt->pat[i] != '?') { run++; continue; }
+            if (run > best) { best = run; bs = i - run; }
+            run = 0;
+        }
+        if (best >= 2) { pt->need = wdupn(pt->pat + bs, best); pt->nneed = best; }
     }
     return true;
 }
 
 static bool word_char(wchar_t c) { return iswalnum(c) || c == '_'; }
 
+// The first place at or after from where p (m characters) is in s (n characters), or -1. With SSE2, 8 places are tried
+// at once: the first and the last character of p compared together, the rest only where both agree.
+static int find_at(const wchar_t *s, int n, const wchar_t *p, int m, int from)
+{
+    int last = n - m, i = from;
+    if (m <= 0) return from <= n ? from : -1;
+#ifdef QES_SSE2
+    __m128i f = _mm_set1_epi16((short)p[0]), l = _mm_set1_epi16((short)p[m - 1]);
+    for (; i + 7 <= last; i += 8)
+    {
+        __m128i a = _mm_loadu_si128((const __m128i *)(s + i)), b = _mm_loadu_si128((const __m128i *)(s + i + m - 1));
+        unsigned mask = (unsigned)_mm_movemask_epi8(_mm_and_si128(_mm_cmpeq_epi16(a, f), _mm_cmpeq_epi16(b, l))) & 0x5555u;
+        while (mask)
+        {
+            unsigned long bit; _BitScanForward(&bit, mask);
+            int j = i + (int)(bit >> 1);
+            if (m <= 2 || !wmemcmp(s + j + 1, p + 1, (size_t)(m - 2))) return j;
+            mask &= mask - 1;
+        }
+    }
+#endif
+    for (; i <= last; i++) if (s[i] == p[0] && !wmemcmp(s + i, p, (size_t)m)) return i;
+    return -1;
+}
+
 static bool find(const wchar_t *s, int n, const Pat *pt)
 {
     if (pt->len == 0) return true;
-    for (int i = 0; i + pt->len <= n; i++)
+    for (int i = 0; (i = find_at(s, n, pt->pat, pt->len, i)) >= 0; i++)
     {
-        if (s[i] != pt->pat[0] || wmemcmp(s + i, pt->pat, (size_t)pt->len)) continue;
         if (!pt->ww) return true;
         if ((i == 0 || !word_char(s[i - 1])) && (i + pt->len == n || !word_char(s[i + pt->len]))) return true;
     }
@@ -149,21 +194,32 @@ static bool pat_test(const Pat *pt, const Store *st, uint32_t id)
 {
     const wchar_t *s; int n = store_len(st, id);
     wchar_t *tmp = NULL;
-    if (pt->re) return regex_match(pt->re, store_str(st, id), n);
+    if (pt->re)
+    {
+        if (pt->nneeds)
+        {
+            const wchar_t *t = pt->need_fold ? store_fold(st, id) : store_str(st, id);
+            bool any = false;
+            for (int k = 0; k < pt->nneeds && !any; k++) any = find_at(t, n, pt->needs[k], (int)wcslen(pt->needs[k]), 0) >= 0;
+            if (!any) return false;
+        }
+        return regex_match(pt->re, store_str(st, id), n);
+    }
     if (!pt->match_case && !pt->diacritics) s = store_fold(st, id);
     else if (!pt->match_case) { tmp = wdupn(store_str(st, id), n); w_lower(tmp, n); s = tmp; }
     else s = store_str(st, id);
-    bool r = pt->wild ? w_wildcard(pt->pat, pt->len, s, n) : find(s, n, pt);
+    bool r = pt->wild ? (!pt->nneed || find_at(s, n, pt->need, pt->nneed, 0) >= 0) && w_wildcard(pt->pat, pt->len, s, n) : find(s, n, pt);
     xfree(tmp);
     return r;
 }
 
-// Each text is tested once per search: the answer is kept by string id.
+// Each text is tested once per search: the answer is kept by string id. The memo is sized before a search (prepare)
+// and shared by its threads: two that test the same text at once write the same answer.
 static bool pat_match(Pat *pt, const Store *st, uint32_t id)
 {
-    if (pt->nmemo < st->nstr) { pt->memo = xrealloc(pt->memo, (size_t)st->nstr); memset(pt->memo + pt->nmemo, 0, (size_t)(st->nstr - pt->nmemo)); pt->nmemo = st->nstr; }
-    uint8_t m = pt->memo[id];
-    if (!m) { m = pat_test(pt, st, id) ? 2 : 1; pt->memo[id] = m; }
+    volatile uint8_t *memo = pt->memo;
+    uint8_t m = memo[id];
+    if (!m) { m = pat_test(pt, st, id) ? 2 : 1; memo[id] = m; }
     return m == 2;
 }
 
@@ -462,11 +518,14 @@ static bool eval(Node *n, const Store *s, int i)
     return false;
 }
 
-// The memos are by string id: a store whose strings were renumbered (compacted) needs them cleared.
-static void forget(Node *n)
+// The memos are by string id: cleared and sized for the store before each search (its strings may have been
+// renumbered, or added), so that the search's threads never resize them.
+static void prepare(Node *n, int nstr)
 {
-    for (int i = 0; i < n->nkids; i++) forget(n->kids[i]);
-    if (n->pat.memo) memset(n->pat.memo, 0, (size_t)n->pat.nmemo);
+    for (int i = 0; i < n->nkids; i++) prepare(n->kids[i], nstr);
+    if (n->kind != Q_TEXT) return;
+    if (n->pat.nmemo < nstr) { xfree(n->pat.memo); n->pat.memo = xmalloc((size_t)(nstr ? nstr : 1)); n->pat.nmemo = nstr; }
+    memset(n->pat.memo, 0, (size_t)n->pat.nmemo);
 }
 
 static int newest_first(void *ctx, const void *a, const void *b)
@@ -478,16 +537,52 @@ static int newest_first(void *ctx, const void *a, const void *b)
     return x > y ? -1 : x < y;
 }
 
+// A search runs on every core: the events in chunks, taken in turn by the threads (the calling one too); each chunk's
+// hits are written at the chunk's own place, then put together in order.
+enum { CHUNK = 4096 };
+typedef struct {
+    Query *q; const Store *s; const uint8_t *channels; int64_t lo, hi;
+    int *hits, *counts, nchunks;
+    volatile LONG next;
+} Run;
+
+static void run_chunks(Run *r)
+{
+    for (LONG c; (c = InterlockedIncrement(&r->next) - 1) < r->nchunks;)
+    {
+        const Store *s = r->s;
+        int b = c * CHUNK, e = b + CHUNK < s->n ? b + CHUNK : s->n, k = b;
+        for (int i = b; i < e; i++)
+        {
+            if (s->dead[i] || (r->channels && !r->channels[s->channel[i]]) || s->time[i] < r->lo || s->time[i] >= r->hi) continue;
+            if (eval(r->q->root, s, i)) r->hits[k++] = i;
+        }
+        r->counts[c] = k - b;
+    }
+}
+
+static void CALLBACK run_work(PTP_CALLBACK_INSTANCE inst, void *ctx, PTP_WORK w) { (void)inst; (void)w; run_chunks(ctx); }
+
 int *query_run(Query *q, const Store *s, const uint8_t *channels, int64_t lo, int64_t hi, int *n)
 {
-    forget(q->root);
+    prepare(q->root, s->nstr);
     int *hits = xmalloc((size_t)(s->n ? s->n : 1) * sizeof(int));
+    Run r = { q, s, channels, lo, hi, hits, NULL, (s->n + CHUNK - 1) / CHUNK, 0 };
+    r.counts = xcalloc((size_t)(r.nchunks ? r.nchunks : 1), sizeof(int));
+    int helpers = (int)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) - 1;
+    if (helpers > r.nchunks - 1) helpers = r.nchunks - 1;
+    if (helpers > 31) helpers = 31;
+    PTP_WORK w = helpers > 0 ? CreateThreadpoolWork(run_work, &r, NULL) : NULL;
+    for (int i = 0; w && i < helpers; i++) SubmitThreadpoolWork(w);
+    run_chunks(&r);
+    if (w) { WaitForThreadpoolWorkCallbacks(w, FALSE); CloseThreadpoolWork(w); }
     int k = 0;
-    for (int i = 0; i < s->n; i++)
+    for (int c = 0; c < r.nchunks; c++)
     {
-        if (s->dead[i] || (channels && !channels[s->channel[i]]) || s->time[i] < lo || s->time[i] >= hi) continue;
-        if (eval(q->root, s, i)) hits[k++] = i;
+        if (r.counts[c] && k != c * CHUNK) memmove(hits + k, hits + c * CHUNK, (size_t)r.counts[c] * sizeof(int));
+        k += r.counts[c];
     }
+    xfree(r.counts);
     qsort_s(hits, (size_t)k, sizeof(int), newest_first, (void *)s);
     if (q->limit > 0 && k > q->limit) k = q->limit;
     *n = k;

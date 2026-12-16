@@ -407,6 +407,8 @@ bool report_crash(const CrashReport *r, const wchar_t *path, bool pdf, wchar_t *
                 if (!blocks[k]) continue;
                 wchar_t *cut = wdup(blocks[k]); int lines = 0;      // the first lines only
                 for (wchar_t *q = cut; *q; q++) if (*q == '\n' && ++lines == (k ? 20 : 12)) { q[1] = 0; break; }
+                int nl = 1; for (const wchar_t *q = cut; *q; q++) nl += *q == '\n';
+                pdf_need(p, 16 + nl * 7 * 1.35);   // the block on one page: its title and its lines together
                 pdf_space(p, 3);
                 pdf_para(p, L, names[k], 8.5, PDF_BOLD, Dim);
                 pdf_para(p, L + 8, cut, 7, PDF_MONO, Dim);

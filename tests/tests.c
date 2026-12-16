@@ -131,6 +131,49 @@ int main(void)
         xfree(h); query_free(q);
     }
 
+    printf("-- fast matching (1.6.2)\n");
+    {
+        Store *b = store_new();
+        // 20,000 events: more than one chunk, so the search runs on several threads; every 7th says "needle", every
+        // 13th has a long message with "Failed" at its very end (the last characters the 8-wide compare can reach)
+        wchar_t msg[400];
+        for (int i = 0; i < 20000; i++)
+        {
+            if (i % 13 == 0) { swprintf(msg, 400, L"%ls%d Failed", L"padding padding padding padding padding padding padding ", i); }
+            else swprintf(msg, 400, L"event %d %ls", i, i % 7 == 0 ? L"needle here" : L"nothing");
+            add(b, i % 2 ? L"System" : L"Application", (uint64_t)i + 1, ft(2026, 12, 1, 0) + (int64_t)i * 10000000, 4, 100, L"Prov", msg, L"", L"");
+        }
+        int need7 = 0, fail13 = 0, both = 0;
+        for (int i = 0; i < 20000; i++) { bool n7 = i % 7 == 0 && i % 13 != 0, f13 = i % 13 == 0; need7 += n7; fail13 += f13; both += n7 || f13; }
+        expect(b, L"needle", need7);
+        expect(b, L"failed", fail13);
+        expect(b, L"needle | failed", both);
+        expect(b, L"!needle", 20000 - need7);
+        expect(b, L"nee*le", need7);
+        expect(b, L"n?edle", need7);
+        expect(b, L"regex:\"FAIL(ed|ure)\"", fail13);               // ignoring case: the literal "fail" lowercased
+        expect(b, L"case:regex:\"FAIL(ed|ure)\"", 0);
+        expect(b, L"case:regex:\"Fail(ed|ure)\"", fail13);
+        expect(b, L"regex:\"zz|needle\"", need7);                     // an alternation at the top: either word
+        expect(b, L"regex:\"failed|needle\"", both);
+        expect(b, L"regex:\"x|needle\"", need7);                      // a one-letter alternative: no prefilter
+        expect(b, L"regex:\"ne+dle h\"", need7);
+        expect(b, L"ww:needl", 0);
+        expect(b, L"ww:needle", need7);
+        expect(b, L"d Failed", fail13);                               // short words (2 characters and 1)
+        expect(b, L"\"g p\"", fail13);
+        // the same search twice: the memos start again
+        expect(b, L"needle", need7);
+        // in order, newest first, after the threads put their chunks together
+        wchar_t err[300]; SearchOptions o = { 0 };
+        Query *q = query_parse(L"needle", o, err, 300);
+        int n = 0; int *h = query_run(q, b, NULL, 0, INT64_MAX, &n);
+        bool sorted = true; for (int i = 1; i < n; i++) sorted &= b->time[h[i - 1]] >= b->time[h[i]];
+        check(n == need7 && sorted, "several threads: every hit once, newest first");
+        xfree(h); query_free(q);
+        store_free(b);
+    }
+
     printf("-- filters, macros, time, order\n");
     {
         wchar_t err[300]; SearchOptions o = { 0 };

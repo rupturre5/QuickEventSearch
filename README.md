@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.6.1
+## Status: 1.6.2
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -22,7 +22,8 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   shutdowns, Start-up and shutdown, Sign-ins, Failed sign-ins, Services, Windows Update, Installs, PowerShell, Disks,
   Network, and your own) and **When**: All, Last hour, Last 4 hours, Last day, Last week, Last year. Each filter's
   macro works in a search (`crash:`, `bsod:`, `logon:`, `crash:notepad`). Search options Ctrl+I/B/M/R; searches run
-  on a thread of their own. Filter Current Log (Ctrl+Shift+F) builds a search as Event Viewer's dialog does (levels,
+  on a thread of their own, and the text on every core: an 8-wide (SSE2) compare, each text tested once per search,
+  wildcards and regular expressions tested first for the fixed part they must contain (1.6.2). Filter Current Log (Ctrl+Shift+F) builds a search as Event Viewer's dialog does (levels,
   sources, IDs like `1,3,5-99,-76`, task, user, computer, words). Search history (Ctrl+H), Back and Forward
   (Alt+Left/Right), bookmarks (Ctrl+D, Ctrl+Shift+B), Search syntax (F1), Settings (Ctrl+P).
 - **List:** sorted by any column (a click on its header, Ctrl+1..9, View > Sort by); optional columns User,
@@ -80,7 +81,7 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   `batch <file.qes> tests\searches.txt`, `stats <file.qes>`, `props <log>`, `export <log> <file.evtx>`,
   `open <file.qes> <file.evtx>`, `channels [--all]`, `latest <log> [n]`, `message|xml <log> <record>` (exit 1 when
   the log no longer has it), `crash <file.qes> [file.dmp | folder] [--symbols]`, `err <code or words>`, `version`.
-- **Tests:** `build-native.cmd test`: 96 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Tests:** `build-native.cmd test`: 115 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan
