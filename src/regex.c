@@ -22,7 +22,11 @@ struct RNode {
     bool lazy;
 };
 
-struct Regex { RNode *root; bool icase; void **allocs; int nalloc, cap; };
+struct Regex { RNode *root; bool icase; void **allocs; int nalloc, cap; volatile LONG64 spent; };
+
+// Steps one search may spend on all its texts together: a pattern such as (.*)*x uses each text's whole budget, and
+// tens of thousands of texts would take minutes. Past it every match fails at once and regex_exhausted says so.
+#define SEARCH_STEPS 150000000LL
 
 static void *ralloc(Regex *re, size_t n)
 {
@@ -373,14 +377,21 @@ static bool match_cont(M *m, const Cont *k, int i)
 
 bool regex_match(const Regex *re, const wchar_t *s, int n)
 {
+    Regex *w = (Regex *)re;   // the shared count only (the search's threads add to it)
+    if (w->spent > SEARCH_STEPS) return false;
     M m = { s, n, re->icase, 0, 0, 0 };
-    for (int start = 0; start <= n; start++)
+    bool found = false;
+    for (int start = 0; start <= n && !found; start++)
     {
-        if (match_group(&m, re->root, start, NULL)) return true;
-        if (m.steps > 2000000) return false;
+        found = match_group(&m, re->root, start, NULL);
+        if (m.steps > 2000000) break;
     }
-    return false;
+    if (m.steps > 1000) InterlockedAdd64(&w->spent, m.steps);
+    return found;
 }
+
+bool regex_exhausted(const Regex *re) { return re->spent > SEARCH_STEPS; }
+void regex_reset(Regex *re) { re->spent = 0; }
 
 // ------------------------------------------------------------------ the required literal (a prefilter)
 

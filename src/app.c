@@ -35,7 +35,7 @@ enum {
     CMD_SETTINGS, CMD_SETTINGS2, CMD_REBUILD, CMD_ADMIN, CMD_ADVANCED, CMD_HISTORY, CMD_BACK, CMD_FORWARD, CMD_ADD_BOOKMARK,
     CMD_ORGANIZE_BOOKMARKS, CMD_ADD_FILTER, CMD_ORGANIZE_FILTERS, CMD_PROPERTIES, CMD_SHOW, CMD_ASC, CMD_DESC,
     CMD_CLEAR_RANGE, CMD_ZOOM_RANGE, CMD_RESET_ZOOM,
-    CMD_FILTER_SOURCE, CMD_FILTER_ID, CMD_AROUND, CMD_LOG_PROPS, CMD_CLEAR_LOG, CMD_SAVE_LOG, CMD_OPEN_SAVED, CMD_EXPORT_CSV, CMD_EXPORT_XML, CMD_REMOVE_SAVED, CMD_GUIDE, CMD_REPORT, CMD_CRASH, CMD_CRASH_DUMP, CMD_TOGGLE_LEFT, CMD_TOGGLE_RIGHT, CMD_CRASH_FOLDER, CMD_CRASH_SYMBOLS, CMD_CRASH_PDF, CMD_CRASH_CSV, CMD_VIEW_EVENTS, CMD_VIEW_CRASH, CMD_VIEW_CODES, CMD_CODE_DOCS, CMD_CODE_COPY, CMD_CODE_LOOKUP,
+    CMD_FILTER_SOURCE, CMD_FILTER_ID, CMD_AROUND, CMD_LOG_PROPS, CMD_CLEAR_LOG, CMD_SAVE_LOG, CMD_OPEN_SAVED, CMD_EXPORT_CSV, CMD_EXPORT_XML, CMD_REMOVE_SAVED, CMD_GUIDE, CMD_REPORT, CMD_CRASH, CMD_CRASH_DUMP, CMD_TOGGLE_LEFT, CMD_TOGGLE_RIGHT, CMD_CRASH_FOLDER, CMD_CRASH_SYMBOLS, CMD_CRASH_PDF, CMD_CRASH_CSV, CMD_VIEW_EVENTS, CMD_VIEW_CRASH, CMD_VIEW_CODES, CMD_CODE_DOCS, CMD_CODE_COPY, CMD_CODE_LOOKUP, CMD_STRIP_MORE,
     CMD_THEME = 1900, CMD_CHART = 1110, CMD_WHEN = 1120, CMD_COLUMN = 1200, CMD_SORT = 1230, CMD_FILTER = 1300, CMD_BOOKMARK = 1500, CMD_LAST = 1999,
 };
 enum { WM_APP_CHANNELS = WM_APP + 1, WM_APP_INDEX, WM_APP_SHOW, WM_APP_QUIT, WM_APP_RESULTS, WM_APP_TRAY, WM_APP_SAVED, WM_APP_CRASH };
@@ -57,6 +57,7 @@ static HANDLE instance_mutex;
 static wchar_t instance_name[80];      // the mutex of this data folder (one instance per folder)
 static uintptr_t instance_tag;         // ... and the mark on the main window, so that a second start finds this folder's window
 #define INSTANCE_PROP L"QuickEventSearch.Instance"
+static void note_exit(const wchar_t *why);
 static AppSettings S;
 static HistItem *hist; static int nhist;
 static NOTIFYICONDATAW tray;
@@ -94,6 +95,7 @@ static int64_t range_lo, range_hi;                // hi 0: no range
 static LONG64 result_gen = -1;                    // the index's gen the results are from
 static double search_ms;
 static wchar_t search_error[300];
+static bool search_partial;   // the last results gave up on a too costly regular expression (shown in red)
 static volatile LONG search_id, pending;          // the newest search asked; searches not answered yet
 static wchar_t status_text[600];
 
@@ -343,6 +345,7 @@ typedef struct {
     LONG id; bool keep;
     int *hits; int64_t *times; uint8_t *levels; int n;
     LONG64 gen; double ms;
+    bool partial;   // a regular expression too costly for every event: the search stopped early
 } Result;
 
 static CRITICAL_SECTION req_cs;
@@ -374,6 +377,7 @@ static DWORD WINAPI searcher(void *p)
             }
             int n = 0;
             int *h = query_run(r->q, store, only, r->since, INT64_MAX, &n);
+            res->partial = query_incomplete(r->q);
             int limit = query_limit(r->q);
             if (limit >= 0 && n > limit) n = limit;   // the newest
             if (r->sort != COL_TIME || !r->desc) results_sort(h, n, store, r->sort, r->desc);
@@ -406,12 +410,17 @@ static void search_ex(bool keep)
     const Filter *f = S.filter >= 0 && S.filter < S.nfilters ? &S.filters[S.filter] : NULL;
     int nm = 0;
     Macro *m = settings_macros(&S, &nm);
-    Query *q = query_build(text, S.options, f ? f->search : NULL, f ? f->opts : S.options, m, nm, search_error, 300);
+    wchar_t err[300] = L"";   // not search_error itself: a search that builds must not wipe the message shown
+    Query *q = query_build(text, S.options, f ? f->search : NULL, f ? f->opts : S.options, m, nm, err, 300);
     xfree(m); xfree(text);
     if (!q)
     {
+        wcscpy_s(search_error, 300, err);
         // the results stay; the status says what is wrong
         wchar_t found[32]; thousands(nhits, found, 32);
+        // Enable regex: | and spaces still split the search; a pattern with them goes in quotes
+        if (S.options.regex && !wcsncmp(search_error, L"Bad regex", 9) && wcslen(search_error) < 200)
+            wcscat_s(search_error, 300, L"  (With Enable regex, | and spaces still split the search: quote the pattern, \"fail(ed|ure)\".)");
         status(L"%ls", search_error);
         status_bad = true;
         return;
@@ -441,6 +450,13 @@ static void show_status(void)
 {
     if (view_mode == 2) { status(L"Error codes: %d of %d.", nghits_shown(), err_count()); return; }   // the glossary's own count
     if (search_error[0] && view_mode == 0) { status(L"%ls", search_error); status_bad = true; return; }   // until the search is fixed
+    if (search_partial && view_mode == 0)
+    {
+        wchar_t found[32]; thousands(nhits, found, 32);
+        status(L"%ls events found, but the regular expression is too costly to try on every event: the search stopped early and its results are incomplete. Make it simpler (no repeat inside a repeat, such as (.*)*).", found);
+        status_bad = true;
+        return;
+    }
     wchar_t total[32], found[32], logs[32];
     AcquireSRWLockShared(&lock);
     thousands(store_live(store), total, 32);
@@ -759,6 +775,10 @@ static void apply_theme(void)
     bg_brush = CreateSolidBrush(bg); edit_brush = CreateSolidBrush(edit_bg);
     BOOL on = dark;
     DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &on, sizeof(on));
+    // Windows 11: the caption in the theme's own colours (Windows 10 ignores these: black or white only)
+    COLORREF cap = extra_theme ? bg : 0xFFFFFFFF /* DWMWA_COLOR_DEFAULT */, capt = extra_theme ? fg : 0xFFFFFFFF;
+    DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &cap, sizeof(cap));
+    DwmSetWindowAttribute(hwnd, 36 /* DWMWA_TEXT_COLOR */, &capt, sizeof(capt));
     // the title bar takes the new mode only when its frame is drawn again
     SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     // DWM repaints the caption only when it changes state: switch the active look away and back
@@ -1141,7 +1161,7 @@ static void restart_as_admin(void)
     if (instance_mutex) { CloseHandle(instance_mutex); instance_mutex = NULL; }   // the new copy must not find this one
     SHELLEXECUTEINFOW se = { sizeof(se) };
     se.lpVerb = L"runas"; se.lpFile = exe; se.nShow = SW_SHOWNORMAL; se.hwnd = hwnd;
-    if (ShellExecuteExW(&se)) { DestroyWindow(hwnd); return; }
+    if (ShellExecuteExW(&se)) { note_exit(L"Restart as administrator: the new copy was started"); DestroyWindow(hwnd); return; }
     instance_mutex = CreateMutexW(NULL, TRUE, instance_name);
     status(L"Not restarted: %ls", GetLastError() == ERROR_CANCELLED ? L"cancelled." : L"Windows refused.");
 }
@@ -1712,13 +1732,32 @@ static void set_view(int k)
 
 static void layout(void);
 
+static void command(int id);
+static void strip_more_menu(void);
+
+// Why the program ended, one line in exit.log in the data folder (the time, the process, the reason; no event data):
+// an end nobody asked for can be traced. The file is started again past 32 KB.
+static void note_exit(const wchar_t *why)
+{
+    wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%ls\\exit.log", data_dir());
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    bool big = GetFileAttributesExW(path, GetFileExInfoStandard, &fa) && fa.nFileSizeLow > 32768;
+    FILE *f = _wfopen(path, big ? L"w, ccs=UTF-8" : L"a, ccs=UTF-8");
+    if (!f) return;
+    SYSTEMTIME t; GetLocalTime(&t);
+    fwprintf(f, L"%04d-%02d-%02d %02d:%02d:%02d  pid %lu  %ls  %ls\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond,
+             GetCurrentProcessId(), QES_VERSION_SHORT, why);
+    fclose(f);
+}
+
+
 static void command(int id)
 {
     if (dlg_busy() && id != CMD_EXIT && id != CMD_SHOW && id != CMD_REFRESH) return;   // one dialog at a time
     Theme t = theme_now();
     switch (id)
     {
-    case CMD_EXIT: DestroyWindow(hwnd); break;
+    case CMD_EXIT: note_exit(L"Exit (the menu, the tray menu or command 1000)"); DestroyWindow(hwnd); break;
     case CMD_SHOW: show_window(); break;
     case CMD_REFRESH: SetEvent(wake_indexer); status(L"Updating the index…"); break;
     case CMD_REBUILD:
@@ -1818,6 +1857,7 @@ static void command(int id)
     case CMD_CODE_DOCS: code_docs(); break;
     case CMD_CODE_COPY: code_copy(); break;
     case CMD_CODE_LOOKUP: code_lookup(); break;
+    case CMD_STRIP_MORE: strip_more_menu(); break;
     case CMD_TOGGLE_LEFT: case CMD_TOGGLE_RIGHT:
         if (id == CMD_TOGGLE_LEFT) S.hide_left = !S.hide_left; else S.hide_right = !S.hide_right;
         layout(); build_menu(); save_settings();
@@ -1940,7 +1980,8 @@ static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v;
 static RECT arrow_left, arrow_right;   // the arrows that hide and show the tree and the Actions pane
 // the view strip under the search row: the two views, then (CrashForensics) its buttons
 typedef struct { RECT r; int cmd; bool tab; } StripItem;
-static StripItem strip[10]; static int nstrip;
+static StripItem strip[12]; static int nstrip;
+static int strip_more[8], nstrip_more;   // the buttons that did not fit: in the » button's menu
 
 static bool strip_short;   // the strip is narrow: the buttons' short labels
 
@@ -1957,6 +1998,7 @@ static const wchar_t *strip_label(int cmd)
     }
     switch (cmd)
     {
+    case CMD_STRIP_MORE: return L"\u00BB";
     case CMD_VIEW_EVENTS: return L"Events";
     case CMD_VIEW_CRASH: return L"CrashForensics";
     case CMD_VIEW_CODES: return L"Error codes";
@@ -1996,13 +2038,23 @@ static void layout_strip(int x, int y, int w, int h)
         int need = 0;
         for (int k = 0; k < nbuttons; k++) { SIZE sz; GetTextExtentPoint32W(dc, strip_label(Buttons[k]), (int)wcslen(strip_label(Buttons[k])), &sz); need += sz.cx + D(22); }
         if (at + need > x + w) strip_short = true;
+        // the short labels too wide still: as many as fit, then » with the rest in a menu
+        int widths[8], all = 0;
+        for (int k = 0; k < nbuttons; k++) { SIZE sz; GetTextExtentPoint32W(dc, strip_label(Buttons[k]), (int)wcslen(strip_label(Buttons[k])), &sz); widths[k] = sz.cx; all += sz.cx + D(22); }
+        int room = x + w - at, fit = nbuttons, morew = D(34);
+        if (all - D(4) > room)
+        {
+            fit = 0;
+            for (int used = 0; fit < nbuttons && used + widths[fit] + D(18) <= room - morew; fit++) used += widths[fit] + D(22);
+        }
+        nstrip_more = 0;
         for (int k = 0; k < nbuttons; k++)
         {
-            SIZE sz; GetTextExtentPoint32W(dc, strip_label(Buttons[k]), (int)wcslen(strip_label(Buttons[k])), &sz);
-            if (at + sz.cx + D(18) > x + w) break;
-            strip[nstrip++] = (StripItem){ { at, y + D(2), at + sz.cx + D(18), y + h - D(2) }, Buttons[k], false };
-            at += sz.cx + D(22);
+            if (k >= fit) { strip_more[nstrip_more++] = Buttons[k]; continue; }
+            strip[nstrip++] = (StripItem){ { at, y + D(2), at + widths[k] + D(18), y + h - D(2) }, Buttons[k], false };
+            at += widths[k] + D(22);
         }
+        if (nstrip_more) strip[nstrip++] = (StripItem){ { at, y + D(2), at + morew - D(4), y + h - D(2) }, CMD_STRIP_MORE, false };
     }
     SelectObject(dc, of); ReleaseDC(hwnd, dc);
 }
@@ -2041,6 +2093,20 @@ static void paint_strip(HDC dc)
     }
     SelectObject(dc, of);
     DeleteObject(lb); DeleteObject(ab);
+}
+
+static void strip_more_menu(void)
+{
+    HMENU m = CreatePopupMenu();
+    bool was = strip_short; strip_short = false;   // the full labels in the menu
+    for (int i = 0; i < nstrip_more; i++) AppendMenuW(m, MF_STRING, (UINT_PTR)strip_more[i], strip_label(strip_more[i]));
+    strip_short = was;
+    RECT r = { 0 };
+    for (int i = 0; i < nstrip; i++) if (strip[i].cmd == CMD_STRIP_MORE) r = strip[i].r;
+    POINT pt = { r.left, r.bottom }; ClientToScreen(hwnd, &pt);
+    int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
+    DestroyMenu(m);
+    if (c) command(c);
 }
 
 static int strip_at(POINT p)
@@ -2361,6 +2427,7 @@ static void take_results(Result *r)
     memcpy(all_t, r->times, (size_t)r->n * sizeof(int64_t));
     timeline_set_data(r->times, r->levels, r->n, r->keep);
     result_gen = r->gen; search_ms = r->ms; search_error[0] = 0;
+    search_partial = r->partial;   // in red until a search's results are complete
     bool keep = r->keep;
     xfree(r);
     apply_range();
@@ -2631,7 +2698,8 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_APP_SHOW: show_window(); return 0;
-    case WM_APP_QUIT: DestroyWindow(h); return 0;
+    case WM_APP_QUIT: note_exit(L"asked to close by setup (the exit event)"); DestroyWindow(h); return 0;
+    case WM_ENDSESSION: if (wp) note_exit(L"Windows is ending the session"); break;
     case WM_COMMAND:
     {
         int id = LOWORD(wp), code = HIWORD(wp);
@@ -2659,6 +2727,12 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         {
             int k = (int)SendMessageW(hwhen, CB_GETCURSEL, 0, 0);
             if (k >= 0 && k < 6) command(CMD_WHEN + k);
+            return 0;
+        }
+        if (id == IDC_ACTIONS && code == LBN_SELCHANGE && GetKeyState(VK_LBUTTON) >= 0)
+        {
+            // the keyboard moved the selection: nothing runs (Clear Log or Restart as administrator must not run
+            // by being passed over with the arrow keys)
             return 0;
         }
         if (id == IDC_ACTIONS && code == LBN_SELCHANGE)
@@ -2738,7 +2812,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         break;
     }
-    case WM_CLOSE: if (S.close_to_tray) hide_window(); else DestroyWindow(h); return 0;   // Exit is also in the tray menu
+    case WM_CLOSE: if (S.close_to_tray) hide_window(); else { note_exit(L"the window was closed (WM_CLOSE, close to tray off)"); DestroyWindow(h); } return 0;   // Exit is also in the tray menu
     case WM_DESTROY:
         RemovePropW(h, INSTANCE_PROP);
     {

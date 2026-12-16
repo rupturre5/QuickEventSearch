@@ -29,7 +29,30 @@ static wchar_t *system_text(uint32_t code, HMODULE from)
     DWORD n = FormatMessageW(flags, from, code, 0, (wchar_t *)&buf, 0, NULL);
     if (!n || !buf) { if (buf) LocalFree(buf); return NULL; }
     while (n && iswspace(buf[n - 1])) buf[--n] = 0;
-    wchar_t *r = wdup(buf);
+    // the inserts Windows fills in at run time (%1, %2!s!, %p, %hs, 0x%08lx…) have no value here: "…"
+    wchar_t *r = xmalloc(((size_t)n * 3 + 1) * sizeof(wchar_t));
+    int k = 0;
+    for (DWORD i = 0; i < n; i++)
+    {
+        if (buf[i] == '%' && i + 1 < n && (iswalnum(buf[i + 1]) || buf[i + 1] == '!'))
+        {
+            i++;
+            if (iswdigit(buf[i]) && buf[i] != '0')                          // %1 … %99, then an optional !format!
+            {
+                while (i + 1 < n && iswdigit(buf[i + 1])) i++;
+                if (i + 1 < n && buf[i + 1] == '!') { i++; while (i + 1 < n && buf[i + 1] != '!') i++; if (i + 1 < n) i++; }
+            }
+            else                                                            // printf style: flags, width, size, type
+            {
+                while (i < n && (iswdigit(buf[i]) || wcschr(L"lhLwIq#-+ .", buf[i]))) i++;
+                if (i >= n) i = n - 1;
+            }
+            r[k++] = 0x2026;
+            continue;
+        }
+        r[k++] = buf[i];
+    }
+    r[k] = 0;
     LocalFree(buf);
     return r;
 }

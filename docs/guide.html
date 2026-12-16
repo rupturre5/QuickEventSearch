@@ -10,6 +10,7 @@
   .sub { color: #5d6470; margin: 0 0 18pt 0; }
   h2 { font-size: 13.5pt; margin: 18pt 0 5pt 0; color: #145dbf; border-bottom: 1px solid #d9dde3; padding-bottom: 2pt; page-break-after: avoid; }
   h3 { font-size: 11pt; margin: 10pt 0 3pt 0; page-break-after: avoid; }
+  h2 + p { break-after: avoid; page-break-after: avoid; }   /* a section's first line stays with what follows */
   p { margin: 0 0 6pt 0; }
   ul { margin: 0 0 6pt 0; padding-left: 16pt; }
   li { margin: 0 0 2pt 0; }
@@ -261,10 +262,12 @@ the days kept are dropped; F5 updates at once; Rebuild the index reads everythin
 <p><b>Fast searches.</b> A field (<code>id:</code>, <code>level:</code>, <code>source:</code>, <code>log:</code>,
 <code>date:</code>) is instant on any index. Words, phrases and wildcards are looked for in the text of the events on
 every core of the processor, each text once per search; a wildcard first looks for its longest part without
-<code>*</code> or <code>?</code>. A regular expression is tried only on the texts that hold its fixed part
+<code>*</code> or <code>?</code> (when it has two characters or more). A regular expression is tried only on the texts that hold its fixed part
 (<code>fail</code> in <code>fail(ed|ure)</code>; <code>failed</code> or <code>failure</code> in
 <code>failed|failure</code>); one with no fixed part of two letters or more (<code>\d+</code>, <code>x|error</code>)
-is tried on every text and is slower. Narrowing with a field or the log tree first makes any search quicker.</p>
+is tried on every text and is slower. A pattern that would take too long on every event (a repeat inside a repeat,
+such as <code>(.*)*x</code>) is stopped after a few seconds: the status bar says so in red and the results are
+incomplete. Narrowing with a field or the log tree first makes any search quicker.</p>
 
 <h2>11. Command line (qes)</h2>
 <p><code>qes.exe</code> works on index files, for scripts and tests:</p>
@@ -286,6 +289,10 @@ is tried on every text and is slower. Narrowing with a field or the log tree fir
 <ul>
 <li><b>“1 log(s) need administrator rights”</b>: the Security log; File › Restart as administrator.</li>
 <li><b>A search is red in the status bar</b>: its syntax is wrong; the message says where (F1 shows the syntax).</li>
+<li><b>QuickEventSearch closed and you do not know why</b>: <code>exit.log</code> in the data folder has a line for each
+time it ended (Exit, the window closed, Restart as administrator, setup asking it to close, Windows ending the session).</li>
+<li><b>Buttons missing on the CrashForensics strip</b>: in a narrow window the ones that do not fit are under
+<b>»</b> at its end (and in the Tools menu).</li>
 <li><b>Old events are missing</b>: the index keeps 90 days by default (Settings); a log can also be smaller than
 that (Log Properties shows its size and what happens when it is full).</li>
 <li><b>The XML of an event says it is no longer in the log</b>: the log overwrote or was cleared after it was indexed;

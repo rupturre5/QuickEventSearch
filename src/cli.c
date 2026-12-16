@@ -64,8 +64,10 @@ static int run_search(Store *s, const wchar_t *text, int show, bool quiet)
     double ms = ms_since(t0);
     if (!quiet) for (int i = 0; i < n && i < show; i++) print_event(s, hits[i]);
     wprintf(quiet ? L"%8d  %8.2f ms  %ls\n" : L"%d matches in %.2f ms\n", n, ms, text);
+    bool partial = query_incomplete(q);
+    if (partial) fwprintf(stderr, L"The regular expression is too costly to try on every event: the search stopped early and its results are incomplete (%ls).\n", text);
     xfree(hits); query_free(q);
-    return n;
+    return partial ? -1 : n;
 }
 
 int wmain(int argc, wchar_t **argv)

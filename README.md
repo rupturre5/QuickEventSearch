@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.6.3
+## Status: 1.6.4
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -81,7 +81,7 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   `batch <file.qes> tests\searches.txt`, `stats <file.qes>`, `props <log>`, `export <log> <file.evtx>`,
   `open <file.qes> <file.evtx>`, `channels [--all]`, `latest <log> [n]`, `message|xml <log> <record>` (exit 1 when
   the log no longer has it), `crash <file.qes> [file.dmp | folder] [--symbols]`, `err <code or words>`, `version`.
-- **Tests:** `build-native.cmd test`: 115 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Tests:** `build-native.cmd test`: 117 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan

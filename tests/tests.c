@@ -171,6 +171,17 @@ int main(void)
         bool sorted = true; for (int i = 1; i < n; i++) sorted &= b->time[h[i - 1]] >= b->time[h[i]];
         check(n == need7 && sorted, "several threads: every hit once, newest first");
         xfree(h); query_free(q);
+        // a pattern that spends each text's whole budget: the search's own budget ends it in seconds, and says so
+        ULONGLONG t0 = GetTickCount64();
+        q = query_parse(L"regex:\"(.*)*x\"", o, err, 300);
+        h = query_run(q, b, NULL, 0, INT64_MAX, &n);
+        ULONGLONG took = GetTickCount64() - t0;
+        check(took < 15000 && query_incomplete(q), "a too costly regex stops early and is reported");
+        xfree(h); query_free(q);
+        q = query_parse(L"regex:\"fail(ed|ure)\"", o, err, 300);
+        h = query_run(q, b, NULL, 0, INT64_MAX, &n);
+        check(!query_incomplete(q) && n == fail13, "an ordinary regex is complete");
+        xfree(h); query_free(q);
         store_free(b);
     }
 

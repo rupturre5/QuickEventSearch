@@ -706,6 +706,7 @@ static const wchar_t *const Syntax[][2] = {
     { L"regex:\"fail(ed|ure)\"", L"Quicker with a fixed word in it: only texts with \"fail\" are tried" },
     { L"regex:\"error|warning\"", L"Each alternative with a fixed word: only texts with one of them are tried" },
     { L"regex:\"\\d+\"  regex:\"x|error\"", L"No fixed word of 2 letters or more: every text is tried (slower)" },
+    { L"regex:\"(.*)*x\"", L"A repeat inside a repeat: stopped after a few seconds, the results incomplete (red status)" },
     { L"#Macros (filters)" }, { L"errors: warnings: crash: bsod: boot:", L"Built-in filters; add your own in Organize filters" },
     { L"logon: logonfail: services: updates:", L"" }, { L"installs: ps: disk: net:", L"" },
     { L"crash:notepad", L"A macro with a value: both must match" },

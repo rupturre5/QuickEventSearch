@@ -481,6 +481,15 @@ Query *query_parse(const wchar_t *text, SearchOptions o, wchar_t *err, int errca
 void query_free(Query *q) { if (q) { node_free(q->root); xfree(q); } }
 int query_limit(const Query *q) { return q->limit; }
 
+static bool exhausted(const Node *n)
+{
+    for (int i = 0; i < n->nkids; i++) if (exhausted(n->kids[i])) return true;
+    return n->pat.re && regex_exhausted(n->pat.re);
+}
+
+// The last run stopped early: a regular expression too costly to try on every text (its results are incomplete).
+bool query_incomplete(const Query *q) { return exhausted(q->root); }
+
 // ------------------------------------------------------------------ running
 
 static bool eval(Node *n, const Store *s, int i)
@@ -524,6 +533,7 @@ static void prepare(Node *n, int nstr)
 {
     for (int i = 0; i < n->nkids; i++) prepare(n->kids[i], nstr);
     if (n->kind != Q_TEXT) return;
+    if (n->pat.re) regex_reset(n->pat.re);
     if (n->pat.nmemo < nstr) { xfree(n->pat.memo); n->pat.memo = xmalloc((size_t)(nstr ? nstr : 1)); n->pat.nmemo = nstr; }
     memset(n->pat.memo, 0, (size_t)n->pat.nmemo);
 }
