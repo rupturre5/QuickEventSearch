@@ -96,6 +96,7 @@ static LONG64 result_gen = -1;                    // the index's gen the results
 static double search_ms;
 static wchar_t search_error[300];
 static bool search_partial;   // the last results gave up on a too costly regular expression (shown in red)
+static wchar_t notice[200]; static ULONGLONG notice_until;   // a one-off answer kept a few seconds (live updates would hide it)
 static volatile LONG search_id, pending;          // the newest search asked; searches not answered yet
 static wchar_t status_text[600];
 
@@ -449,6 +450,7 @@ static int nghits_shown(void);
 static void show_status(void)
 {
     if (view_mode == 2) { status(L"Error codes: %d of %d.", nghits_shown(), err_count()); return; }   // the glossary's own count
+    if (notice[0] && GetTickCount64() < notice_until) { status(L"%ls", notice); return; }
     if (search_error[0] && view_mode == 0) { status(L"%ls", search_error); status_bad = true; return; }   // until the search is fixed
     if (search_partial && view_mode == 0)
     {
@@ -1709,7 +1711,13 @@ static void code_lookup(void)
         xfree(t);
     }
     else return;
-    if (!q[0]) { status(view_mode ? L"This finding has no error code." : L"No error code was found in this event."); return; }
+    if (!q[0])
+    {
+        wcscpy_s(notice, 200, view_mode ? L"This finding has no error code." : L"No error code was found in this event.");
+        notice_until = GetTickCount64() + 6000;
+        status(L"%ls", notice);
+        return;
+    }
     set_view(2);
     SetWindowTextW(hgsearch, q);   // EN_CHANGE searches
 }

@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <fcntl.h>
 #include <io.h>
+#include <winevt.h>
 
 static int usage(void)
 {
@@ -158,7 +159,12 @@ int wmain(int argc, wchar_t **argv)
         // qes crash <file.qes> [file.dmp | folder] [--symbols]: the crash analysis, as text
         int flags = 0; const wchar_t *path = NULL;
         for (int i = 3; i < argc; i++) if (!wcscmp(argv[i], L"--symbols")) flags |= CRASH_SYMBOLS; else path = argv[i];
-        if (path && (GetFileAttributesW(path) & FILE_ATTRIBUTE_DIRECTORY) && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) flags |= CRASH_FOLDER;
+        if (path && GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
+        {
+            fwprintf(stderr, L"Could not open %ls (error %lu).\n", path, GetLastError());
+            return 1;
+        }
+        if (path && (GetFileAttributesW(path) & FILE_ATTRIBUTE_DIRECTORY)) flags |= CRASH_FOLDER;
         Store *s = path ? NULL : open_index(argv[2]);
         if (!path && !s) return 1;
         SRWLOCK lock = SRWLOCK_INIT;
@@ -250,7 +256,14 @@ int wmain(int argc, wchar_t **argv)
         wchar_t *s = xml ? evt_xml(argv[2], rec) : evt_message(argv[2], rec);
         // an event the log no longer has (or never had) is an error, for scripts
         bool missing = xml ? !s[0] : !wcscmp(s, L"The event is no longer in the log.");
-        if (missing) fwprintf(stderr, L"The event is no longer in the log.\n"); else wprintf(L"%ls\n", s);
+        if (missing)
+        {
+            // which: the log itself, or only the event
+            EVT_HANDLE h = EvtOpenLog(NULL, argv[2], EvtOpenChannelPath);
+            if (h) { EvtClose(h); fwprintf(stderr, L"The event is no longer in the log.\n"); }
+            else fwprintf(stderr, L"There is no log named %ls (or it cannot be read: error %lu).\n", argv[2], GetLastError());
+        }
+        else wprintf(L"%ls\n", s);
         xfree(s);
         return missing ? 1 : 0;
     }
