@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.6.0
+## Status: 1.6.1
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -18,7 +18,7 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   Restart as administrator (for the Security log). Under the search row, the tabs Events | CrashForensics | Error
   codes (Ctrl+Shift+E / K / G) with each tab's buttons. The search row (arrows, search box with a larger font in a
   frame that takes the accent colour, filter, When) has one height and lines up with the tabs.
-- **Searching:** next to the search box, the filter (Everything, Errors and critical, Application crashes, Unexpected
+- **Searching:** next to the search box, the filter (Everything, Errors and critical, Warnings, Application crashes, Unexpected
   shutdowns, Start-up and shutdown, Sign-ins, Failed sign-ins, Services, Windows Update, Installs, PowerShell, Disks,
   Network, and your own) and **When**: All, Last hour, Last 4 hours, Last day, Last week, Last year. Each filter's
   macro works in a search (`crash:`, `bsod:`, `logon:`, `crash:notepad`). Search options Ctrl+I/B/M/R; searches run
@@ -78,8 +78,10 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   index is read again once.
 - **Command line (`qes`):** `index <file.qes> [days] [threads]`, `search <file.qes> "<search>" [n]`,
   `batch <file.qes> tests\searches.txt`, `stats <file.qes>`, `props <log>`, `export <log> <file.evtx>`,
-  `open <file.qes> <file.evtx>`, `channels [--all]`, `latest <log> [n]`, `message|xml <log> <record>`.
-- **Tests:** `build-native.cmd test`: 79 engine tests (now also macros, filters, time ranges, sorting) and 33 setup tests.
+  `open <file.qes> <file.evtx>`, `channels [--all]`, `latest <log> [n]`, `message|xml <log> <record>` (exit 1 when
+  the log no longer has it), `crash <file.qes> [file.dmp | folder] [--symbols]`, `err <code or words>`, `version`.
+- **Tests:** `build-native.cmd test`: 96 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+  code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan
 

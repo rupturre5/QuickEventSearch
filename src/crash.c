@@ -1262,7 +1262,8 @@ static wchar_t *dump_config(void)
     if (!RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management", L"PagingFiles", RRF_RT_REG_MULTI_SZ, NULL, pf, &size))
     {
         if (!pf[0]) append(&t, L"Warning: there is no paging file; Windows needs one on the system disk to write a crash dump.");
-        else { swprintf(line, 600, L"Paging file: %ls%ls", pf, pf[0] == '?' ? L" (managed by Windows)" : L""); append(&t, line); }
+        else if (pf[0] == '?') append(&t, L"Paging file: managed by Windows (its size and drive chosen by Windows).");
+        else { swprintf(line, 600, L"Paging file: %ls", pf); append(&t, line); }
     }
     return t;
 }
@@ -1418,7 +1419,7 @@ const wchar_t *crash_kind_name(int kind)
 void crash_finding_extra(const CrashFinding *x, WBuf *b)
 {
     if (x->params[0]) { wb_add(b, L"\r\nParameters:\r\n"); wb_add(b, x->params); }
-    if (x->stack) { wb_add(b, L"\r\nStack (from the dump, top first):\r\n"); wb_add(b, x->stack); }
+    if (x->stack) { wb_add(b, L"\r\nStack (from the dump, top first; names are the modules' exported functions unless Function names is on):\r\n"); wb_add(b, x->stack); }
     if (x->drivers) { wb_add(b, L"\r\nDrivers in the dump not made by Microsoft:\r\n"); wb_add(b, x->drivers); }
     if (x->occ) { wb_add(b, L"\r\nOccurrences:\r\n"); wb_add(b, x->occ); }
 }

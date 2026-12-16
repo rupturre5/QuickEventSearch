@@ -1088,6 +1088,44 @@ static LRESULT e_notify(NMHDR *n)
     return 0;
 }
 
+// The tab control of Event Properties on a dark theme: the tabs drawn here (the system draws them light).
+static LRESULT CALLBACK dark_tabs(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR ref)
+{
+    (void)id; (void)ref;
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_PAINT)
+    {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
+        RECT rc; GetClientRect(h, &rc);
+        FillRect(dc, &rc, th->bg_brush);
+        HBRUSH line = CreateSolidBrush(th->dim), acc = CreateSolidBrush(th->accent);
+        HGDIOBJ of = SelectObject(dc, th->font);
+        SetBkMode(dc, TRANSPARENT);
+        int sel = TabCtrl_GetCurSel(h), n = TabCtrl_GetItemCount(h);
+        RECT body = rc; TabCtrl_AdjustRect(h, FALSE, &body);
+        InflateRect(&body, 2, 2);
+        FrameRect(dc, &body, line);
+        for (int k = 0; k < n; k++)
+        {
+            RECT r; TabCtrl_GetItemRect(h, k, &r);
+            wchar_t t[64] = L""; TCITEMW ti = { TCIF_TEXT }; ti.pszText = t; ti.cchTextMax = 64; TabCtrl_GetItem(h, k, &ti);
+            if (k == sel)
+            {
+                FillRect(dc, &r, th->edit_brush);
+                RECT u = { r.left, r.bottom - 2, r.right, r.bottom }; FillRect(dc, &u, acc);
+            }
+            SetTextColor(dc, k == sel ? th->fg : th->dim);
+            DrawTextW(dc, t, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        }
+        SelectObject(dc, of);
+        DeleteObject(line); DeleteObject(acc);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(h, dark_tabs, 0);
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
 void dlg_event(HWND owner, const Theme *t, int k, EventGetter get)
 {
     th = t; e_get = get; e_text = e_xml = NULL;
@@ -1096,8 +1134,8 @@ void dlg_event(HWND owner, const Theme *t, int k, EventGetter get)
     TCITEMW ti = { TCIF_TEXT };
     ti.pszText = L"General"; TabCtrl_InsertItem(tabs, 0, &ti);
     ti.pszText = L"Details"; TabCtrl_InsertItem(tabs, 1, &ti);
-    if (t->dark) SetWindowTheme(tabs, L"", L"");
-    HWND text = add(L"EDIT", L"", WS_BORDER | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY | WS_TABSTOP, 18, 40, 684, 438, ID_TEXT);
+    if (t->dark) { SetWindowTheme(tabs, L"", L""); SetWindowSubclass(tabs, dark_tabs, 0, 0); }
+    HWND text = add(L"EDIT", L"", WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_READONLY | WS_TABSTOP, 18, 40, 684, 438, ID_TEXT);   // wraps long lines
     SetWindowPos(text, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     button(L"Previous (↑)", 10, 500, 110, ID_PREV); button(L"Next (↓)", 128, 500, 110, ID_NEXT);
     button(L"Copy", 246, 500, 90, ID_COPY);
@@ -1152,9 +1190,11 @@ void dlg_about(HWND owner, const Theme *t, const wchar_t *index_path, int64_t ev
     MoveWindow(big, D(20), D(14), D(440), D(34), FALSE);
     wchar_t v[600];
     swprintf(v, 600, L"Version %ls\n\nInstant search in the Windows event logs, with Event Viewer's layout and QuickSearch's search box.\n\n"
-                     L"Made by Alexandru Gabriel Vasile.\n\n%lld events of %d logs indexed.\nIndex: %ls",
-             QES_VERSION_SHORT, (long long)events, logs, index_path);
-    add(L"STATIC", v, SS_LEFT | SS_NOPREFIX, 20, 56, 440, 180, 0);
+                     L"Made by Alexandru Gabriel Vasile.\n\n%lld events of %d logs indexed.",
+             QES_VERSION_SHORT, (long long)events, logs);
+    add(L"STATIC", v, SS_LEFT | SS_NOPREFIX, 20, 56, 440, 150, 0);
+    wchar_t ip[MAX_PATH + 16]; swprintf(ip, MAX_PATH + 16, L"Index: %ls", index_path);
+    add(L"STATIC", ip, SS_LEFT | SS_NOPREFIX | SS_PATHELLIPSIS, 20, 212, 440, 20, 0);   // a long path: "…" in its middle
     button(L"OK", 376, 250, 84, IDOK);
     on_command = t_command;
     run_modal(owner, item(IDOK));

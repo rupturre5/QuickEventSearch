@@ -244,10 +244,13 @@ int wmain(int argc, wchar_t **argv)
     if ((!wcscmp(cmd, L"message") || !wcscmp(cmd, L"xml")) && argc >= 4)
     {
         uint64_t rec = _wcstoui64(argv[3], NULL, 10);
-        wchar_t *s = !wcscmp(cmd, L"xml") ? evt_xml(argv[2], rec) : evt_message(argv[2], rec);
-        wprintf(L"%ls\n", s);
+        bool xml = !wcscmp(cmd, L"xml");
+        wchar_t *s = xml ? evt_xml(argv[2], rec) : evt_message(argv[2], rec);
+        // an event the log no longer has (or never had) is an error, for scripts
+        bool missing = xml ? !s[0] : !wcscmp(s, L"The event is no longer in the log.");
+        if (missing) fwprintf(stderr, L"The event is no longer in the log.\n"); else wprintf(L"%ls\n", s);
         xfree(s);
-        return 0;
+        return missing ? 1 : 0;
     }
     if (!wcscmp(cmd, L"props") && argc >= 3) { wchar_t *t = evt_log_properties(argv[2]); wprintf(L"%ls", t); xfree(t); return 0; }
     if (!wcscmp(cmd, L"export") && argc >= 4)

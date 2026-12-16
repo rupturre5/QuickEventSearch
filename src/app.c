@@ -111,8 +111,11 @@ static const int64_t WhenSpan[] = { 0, 3600, 4 * 3600, 86400, 7 * 86400, 365 * 8
 static int D(int v) { return MulDiv(v, dpi, 96); }
 static int U(int px) { return MulDiv(px, 96, dpi); }   // pixels back to 96-dpi units
 
+static bool status_bad;   // the status is a search's error: shown in red
+
 static void status(const wchar_t *fmt, ...)
 {
+    status_bad = false;
     va_list a; va_start(a, fmt); vswprintf(status_text, 600, fmt, a); va_end(a);
     InvalidateRect(hwnd, &status_rect, FALSE);
 }
@@ -407,6 +410,7 @@ static void search_ex(bool keep)
         // the results stay; the status says what is wrong
         wchar_t found[32]; thousands(nhits, found, 32);
         status(L"%ls", search_error);
+        status_bad = true;
         return;
     }
     Request *r = xcalloc(1, sizeof(Request));
@@ -433,6 +437,7 @@ static int nghits_shown(void);
 static void show_status(void)
 {
     if (view_mode == 2) { status(L"Error codes: %d of %d.", nghits_shown(), err_count()); return; }   // the glossary's own count
+    if (search_error[0] && view_mode == 0) { status(L"%ls", search_error); status_bad = true; return; }   // until the search is fixed
     wchar_t total[32], found[32], logs[32];
     AcquireSRWLockShared(&lock);
     thousands(store_live(store), total, 32);
@@ -452,6 +457,14 @@ static void show_status(void)
     wchar_t fl[120] = L"";
     if (f) swprintf(fl, 120, L"  ·  filter: %ls", f);
     if (S.when > 0) { wcscat_s(fl, 120, L"  ·  "); wcscat_s(fl, 120, WhenNames[S.when]); }
+    if (scoped)
+    {
+        // the log or folder chosen in the tree
+        wchar_t name[100] = L"";
+        TVITEMW it = { TVIF_TEXT }; it.hItem = TreeView_GetSelection(htree); it.pszText = name; it.cchTextMax = 100;
+        if (it.hItem) TreeView_GetItem(htree, &it);
+        if (name[0]) { wchar_t t[140]; swprintf(t, 140, L"  ·  in %ls", name); if (wcslen(fl) + wcslen(t) < 120) wcscat_s(fl, 120, t); }
+    }
     status(L"%ls events found in %.0f ms%ls%ls  ·  %ls events in %ls logs indexed%ls", found, search_ms, fl, rng, total, logs, idx);
 }
 
@@ -730,6 +743,16 @@ static void apply_theme(void)
     bg_brush = CreateSolidBrush(bg); edit_brush = CreateSolidBrush(edit_bg);
     BOOL on = dark;
     DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &on, sizeof(on));
+    // the title bar takes the new mode only when its frame is drawn again
+    SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    // DWM repaints the caption only when it changes state: switch the active look away and back
+    if (IsWindowVisible(hwnd))
+    {
+        BOOL act = GetForegroundWindow() == hwnd;
+        SendMessageW(hwnd, WM_NCACTIVATE, !act, 0);
+        SendMessageW(hwnd, WM_NCACTIVATE, act, 0);
+        RedrawWindow(hwnd, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW);
+    }
     const wchar_t *ex = dark ? L"DarkMode_Explorer" : L"Explorer";
     SetWindowTheme(hlist, ex, NULL);
     SetWindowTheme(ListView_GetHeader(hlist), dark ? L"DarkMode_ItemsView" : NULL, NULL);
@@ -1017,6 +1040,8 @@ static void build_menu(void)
     item(tools, CMD_CRASH, L"&CrashForensics: analyze this computer\tCtrl+Shift+A", false);
     item(tools, CMD_CRASH_DUMP, L"Analyze a &dump file…", false);
     item(tools, CMD_CRASH_FOLDER, L"Analyze a &folder of dumps…", false);
+    item(tools, CMD_CRASH_PDF, L"Save the crash report as &PDF…", false);   // also on the strip (cut off in a narrow window)
+    item(tools, CMD_CRASH_CSV, L"Save the crash report as &CSV…", false);
     AppendMenuW(tools, MF_SEPARATOR, 0, NULL);
     item(tools, CMD_VIEW_CODES, L"Error &codes glossary\tCtrl+Shift+G", false);
     item(tools, CMD_CODE_LOOKUP, L"&Look up the error codes of this event\tCtrl+Shift+L", false);
@@ -1425,7 +1450,7 @@ static void analyze_crashes(int mode)
 
 static void crash_save(bool pdf)
 {
-    if (!crash_report) { status(L"Analyze first."); return; }
+    if (!crash_report) { analyze_crashes(0); return; }   // nothing to save yet: the analysis of this computer first (the tab shows it)
     wchar_t path[MAX_PATH], err[400];
     if (!file_dialog(true, pdf ? L"PDF report (*.pdf)\0*.pdf\0" : L"CSV report (*.csv)\0*.csv\0", pdf ? L"pdf" : L"csv", pdf ? L"crash-report.pdf" : L"crash-report.csv", path)) return;
     if (report_crash(crash_report, path, pdf, err, 400)) status(L"The crash report was saved in %ls", path);
@@ -2035,7 +2060,7 @@ static void layout(void)
     int sbh = D(24), W = rc.right, H = rc.bottom - sbh, g = D(5);
     status_rect = (RECT){ 0, H, W, rc.bottom };
     int left = clampi(D(S.left_w), D(120), W / 2), right = clampi(D(S.right_w), D(120), W / 3);
-    if (W - left - right - 2 * g < D(300)) { left = D(120); right = D(120); }
+    if (W - left - right - 2 * g < D(560)) { left = D(120); right = D(120); }   // a narrow window: the panes give way
     if (S.hide_left) left = -g;     // hidden: the centre starts at the window's edge
     if (S.hide_right) right = -g;
     int cx = left + g, cw = W - left - right - 2 * g;
@@ -2043,6 +2068,15 @@ static void layout(void)
     arrow_left = (RECT){ cx, g, cx + aw, g + sh };
     arrow_right = (RECT){ cx + cw - aw, g, cx + cw, g + sh };
     int sx = cx + aw + g, sw = cw - 2 * aw - 2 * g;   // the search row between the arrows
+    {
+        // the search box keeps at least 220 px: the filter and When shrink first (to 110 and 80)
+        int over = D(220) - (sw - fw - ww - 2 * g);
+        if (over > 0)
+        {
+            int f2 = fw - over * fw / (fw + ww), w2 = ww - over * ww / (fw + ww);
+            fw = f2 < D(110) ? D(110) : f2; ww = w2 < D(80) ? D(80) : w2;
+        }
+    }
     place_search(hsearch, (RECT){ sx, g, sx + sw - fw - ww - 2 * g, g + sh }, &search_frame);
     MoveWindow(hfilter, sx + sw - fw - ww - g, g, fw, D(400), TRUE);
     MoveWindow(hwhen, sx + sw - ww, g, ww, D(400), TRUE);
@@ -2179,10 +2213,38 @@ static LRESULT list_draw(HWND lv, NMLVCUSTOMDRAW *cd)
     return CDRF_DODEFAULT;
 }
 
+// A search box's hint while it is empty, in the theme's dim colour (the system's hint is a fixed gray that some
+// themes hide).
+static LRESULT CALLBACK cue_edit(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR ref)
+{
+    (void)id;
+    if (msg == WM_PAINT && GetWindowTextLengthW(h) == 0)
+    {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
+        RECT rc; GetClientRect(h, &rc);
+        FillRect(dc, &rc, edit_brush);
+        HGDIOBJ of = SelectObject(dc, search_font);
+        SetBkMode(dc, TRANSPARENT); SetTextColor(dc, dim);
+        DWORD m = (DWORD)SendMessageW(h, EM_GETMARGINS, 0, 0);
+        rc.left += LOWORD(m) + 1;
+        DrawTextW(dc, (const wchar_t *)ref, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        SelectObject(dc, of);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (msg == WM_NCDESTROY) { RemoveWindowSubclass(h, cue_edit, 0); return DefSubclassProc(h, msg, wp, lp); }
+    LRESULT r = DefSubclassProc(h, msg, wp, lp);
+    // the edit draws typing itself, without WM_PAINT: when it becomes empty (or the focus moves), the hint again
+    if (msg == WM_SETFOCUS || msg == WM_KILLFOCUS ||
+        ((msg == WM_CHAR || msg == WM_KEYDOWN || msg == WM_SETTEXT || msg == WM_CUT || msg == WM_CLEAR || msg == WM_UNDO || msg == EM_REPLACESEL) && GetWindowTextLengthW(h) == 0))
+        InvalidateRect(h, NULL, FALSE);
+    return r;
+}
+
 static void create_children(void)
 {
     hsearch = child(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 0, IDC_SEARCH);   // in a frame the window draws
-    SendMessageW(hsearch, EM_SETCUEBANNER, TRUE, (LPARAM)L"Search the events: words, id:4625, level:error, source:, log:, date:today, crash: …  (F1: syntax)");
+    SetWindowSubclass(hsearch, cue_edit, 0, (DWORD_PTR)L"Search the events: words, id:4625, level:error, source:, log:, date:today, crash: …  (F1: syntax)");
     // drawn here, so that their text is centred in the taller search row
     hfilter = child(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL, 0, IDC_FILTER);
     hwhen = child(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL, 0, IDC_WHEN);
@@ -2211,7 +2273,7 @@ static void create_children(void)
     ShowWindow(hcsum, SW_HIDE); ShowWindow(hclist, SW_HIDE); ShowWindow(hcdetail, SW_HIDE);
     // the Error codes tab
     hgsearch = child(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 0, IDC_GSEARCH);
-    SendMessageW(hgsearch, EM_SETCUEBANNER, TRUE, (LPARAM)L"An error code (5, 0x80070005, -2147024891, C0000005, 0x124) or words (access denied, ERROR_FILE_NOT_FOUND)");
+    SetWindowSubclass(hgsearch, cue_edit, 0, (DWORD_PTR)L"An error code (5, 0x80070005, -2147024891, C0000005, 0x124) or words (access denied, ERROR_FILE_NOT_FOUND)");
     hglist = child(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS | LVS_SINGLESEL, WS_EX_CLIENTEDGE, IDC_GLIST);
     ListView_SetExtendedListViewStyle(hglist, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     SetWindowSubclass(hglist, header_text, 0, 0);
@@ -2430,7 +2492,8 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         RECT l = { status_rect.left, status_rect.top, status_rect.right, status_rect.top + 1 };
         HBRUSH lb = CreateSolidBrush(line_color); FillRect(dc, &l, lb); DeleteObject(lb);
         HGDIOBJ of = SelectObject(dc, font);
-        SetBkMode(dc, TRANSPARENT); SetTextColor(dc, dim);
+        // a search's error in red (lighter on dark themes, to stay readable)
+        SetBkMode(dc, TRANSPARENT); SetTextColor(dc, status_bad ? (dark ? RGB(255, 110, 100) : RGB(200, 30, 30)) : dim);
         RECT t = status_rect; t.left += D(8); t.right -= D(8);
         DrawTextW(dc, status_text, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         SelectObject(dc, of);

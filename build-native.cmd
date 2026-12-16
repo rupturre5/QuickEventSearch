@@ -41,7 +41,8 @@ set "GUIDE="
 if exist docs\QuickEventSearch-User-Guide.pdf set "GUIDE=/dGUIDE"
 
 echo Building bin\qes.exe ...
-cl %CFLAGS% %CORE% src\cli.c /Fe:bin\qes.exe /link %LIBS% || (echo Build failed. & exit /b 1)
+rc /nologo /fo obj\qes.res src\qes.rc || (echo Build failed. & exit /b 1)
+cl %CFLAGS% %CORE% src\cli.c obj\qes.res /Fe:bin\qes.exe /link %LIBS% || (echo Build failed. & exit /b 1)
 echo Building bin\QuickEventSearch.exe ...
 rc /nologo /fo obj\app.res src\app.rc || (echo Build failed. & exit /b 1)
 cl %CFLAGS% %CORE% %APP% obj\app.res /Fe:bin\QuickEventSearch.exe /link /SUBSYSTEM:WINDOWS %LIBS% ^

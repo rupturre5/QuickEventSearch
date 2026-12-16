@@ -150,7 +150,10 @@ static void axis_label(int64_t t, int64_t step, wchar_t *out, int cap)
     FILETIME u = { (DWORD)t, (DWORD)(t >> 32) }, l; SYSTEMTIME s;
     FileTimeToLocalFileTime(&u, &l); FileTimeToSystemTime(&l, &s);
     static const wchar_t *const Mon[] = { L"Jan", L"Feb", L"Mar", L"Apr", L"May", L"Jun", L"Jul", L"Aug", L"Sep", L"Oct", L"Nov", L"Dec" };
-    if (step >= 86400 * SEC || (s.wHour == 0 && s.wMinute == 0 && s.wSecond == 0)) swprintf(out, cap, L"%d %ls", s.wDay, Mon[(s.wMonth + 11) % 12]);
+    // steps of a month or more: the year too (a view over years would repeat the same day)
+    if (step >= 91 * 86400 * SEC) swprintf(out, cap, L"%ls %d", Mon[(s.wMonth + 11) % 12], s.wYear);
+    else if (step >= 30 * 86400 * SEC) swprintf(out, cap, L"%d %ls %d", s.wDay, Mon[(s.wMonth + 11) % 12], s.wYear);
+    else if (step >= 86400 * SEC || (s.wHour == 0 && s.wMinute == 0 && s.wSecond == 0)) swprintf(out, cap, L"%d %ls", s.wDay, Mon[(s.wMonth + 11) % 12]);
     else if (step >= 60 * SEC) swprintf(out, cap, L"%02d:%02d", s.wHour, s.wMinute);
     else swprintf(out, cap, L"%02d:%02d:%02d", s.wHour, s.wMinute, s.wSecond);
 }
@@ -202,8 +205,11 @@ static void draw_series(HDC dc, const RECT *p)
     }
     // lines, or stacked area: a point per bin (its middle)
     POINT *pts = xmalloc(((size_t)T.nb + 2) * sizeof(POINT));
-    for (int k = 2; k >= 0; k--)
+    for (int kk = 0; kk < 3; kk++)
     {
+        // stacked area: the tallest layer (everything, its top band errors) first, then the lower ones over it, so
+        // that each band keeps its colour (as the bars: the rest at the bottom, errors on top); lines: errors last
+        int k = T.st.chart == 2 ? kk : 2 - kk;
         int n = 0;
         for (int b = 0; b < T.nb; b++)
         {
@@ -218,7 +224,7 @@ static void draw_series(HDC dc, const RECT *p)
         if (!n) continue;
         if (T.st.chart == 2)
         {
-            // the area down to the axis: drawn errors last (on top)
+            // the area down to the axis
             POINT *poly = xmalloc(((size_t)n + 2) * sizeof(POINT));
             memcpy(poly, pts, (size_t)n * sizeof(POINT));
             poly[n].x = pts[n - 1].x; poly[n].y = p->bottom; poly[n + 1].x = pts[0].x; poly[n + 1].y = p->bottom;

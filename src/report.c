@@ -253,6 +253,7 @@ bool report_timeline(const ReportInfo *ri, const wchar_t *path, bool pdf, wchar_
         }
         if (nid > TOP) { swprintf(t, 600, L"…and %d more.", nid - TOP); pdf_para(p, L, t, 8, PDF_REGULAR, Dim); }
         const wchar_t *lh[4] = { L"Log", L"Events", L"Errors", L"Warnings" };
+        pdf_need(p, ((nlog < TOP ? nlog : TOP) + 1) * 15.0 + 90);   // the logs' table and the closing note stay together
         pdf_heading(p, L"Logs", 13);
         pdf_row(p, sx4, 4, lh, 8.5, PDF_BOLD, Band);
         for (int i = 0; i < nlog && i < TOP; i++)

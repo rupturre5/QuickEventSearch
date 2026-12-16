@@ -73,6 +73,14 @@ header to sort.</td></tr>
 <p>The search row (the arrows, the search box, the filter and When) has one height, and its edges line up with the
 tabs under it. The arrows at both ends of the search row hide and show the panes: <b>◀</b> on the left hides the log tree,
 <b>▶</b> on the right hides the Actions pane (click again, or View › Log tree / Actions pane, Ctrl+Alt+Left / Right).</p>
+<p>The menus: <b>File</b> (Open Saved Log, save the events found as CSV / XML, Settings, Update and Rebuild the
+index, Restart as administrator, Exit); <b>Edit</b> (Event Properties, Copy, Copy as XML, Filter by this source / ID, Events around
+this one, the log's actions: Log Properties, Save All Events As, Clear Log); <b>View</b> (<b>Columns</b>, <b>Sort
+by</b>, the timeline's charts, the tabs, the log tree and the Actions pane, the themes); <b>Search</b> (Find, the
+options, When, the filters, Filter Current Log, Add to filters, Organize filters, history, Back / Forward); <b>Bookmarks</b> (Add, Organize, then the bookmarks saved); <b>Tools</b>
+(CrashForensics: analyze this computer, <b>Analyze a dump file</b>, <b>Analyze a folder of dumps</b>, save the crash report as PDF / CSV; the Error codes
+glossary and Look up; the timeline report); <b>Help</b> (<b>User guide</b>, this document; Search syntax; <b>About</b>,
+with the version and the author). Right-click the tray icon to show the window or quit.</p>
 <p>Drag the bars between the panes to resize them: the log tree, the Actions pane, the timeline's height and the
 split between the list and the event pane. The sizes are remembered.</p>
 
@@ -261,7 +269,8 @@ the days kept are dropped; F5 updates at once; Rebuild the index reads everythin
 <tr><td><code>qes open &lt;file.qes&gt; &lt;file.evtx&gt;</code></td><td>Reads a saved log into an index</td></tr>
 <tr><td><code>qes err &lt;code or words&gt;</code></td><td>The error code glossary (5, 0x80070005, access denied)</td></tr>
 <tr><td><code>qes crash &lt;file.qes&gt; [file.dmp | folder] [--symbols]</code></td><td>The crash analysis as text (of an index, of one dump or of a folder of dumps)</td></tr>
-<tr><td><code>qes channels [--all]</code> · <code>latest</code> · <code>message</code> · <code>xml</code></td><td>The logs and their events, read directly</td></tr>
+<tr><td><code>qes channels [--all]</code> · <code>latest</code> · <code>message</code> · <code>xml</code></td><td>The logs and their events, read directly (message and xml end with exit code 1 when the log no longer has the event)</td></tr>
+<tr><td><code>qes version</code></td><td>The program's version</td></tr>
 </table>
 
 <h2>12. Troubleshooting</h2>
