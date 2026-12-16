@@ -34,7 +34,7 @@ enum {
     CMD_SETTINGS, CMD_SETTINGS2, CMD_REBUILD, CMD_ADMIN, CMD_ADVANCED, CMD_HISTORY, CMD_BACK, CMD_FORWARD, CMD_ADD_BOOKMARK,
     CMD_ORGANIZE_BOOKMARKS, CMD_ADD_FILTER, CMD_ORGANIZE_FILTERS, CMD_PROPERTIES, CMD_SHOW, CMD_ASC, CMD_DESC,
     CMD_CLEAR_RANGE, CMD_ZOOM_RANGE, CMD_RESET_ZOOM,
-    CMD_FILTER_SOURCE, CMD_FILTER_ID, CMD_AROUND, CMD_LOG_PROPS, CMD_CLEAR_LOG, CMD_SAVE_LOG, CMD_OPEN_SAVED, CMD_EXPORT_CSV, CMD_EXPORT_XML, CMD_REMOVE_SAVED, CMD_GUIDE,
+    CMD_FILTER_SOURCE, CMD_FILTER_ID, CMD_AROUND, CMD_LOG_PROPS, CMD_CLEAR_LOG, CMD_SAVE_LOG, CMD_OPEN_SAVED, CMD_EXPORT_CSV, CMD_EXPORT_XML, CMD_REMOVE_SAVED, CMD_GUIDE, CMD_REPORT,
     CMD_THEME = 1100, CMD_CHART = 1110, CMD_WHEN = 1120, CMD_COLUMN = 1200, CMD_SORT = 1230, CMD_FILTER = 1300, CMD_BOOKMARK = 1500, CMD_LAST = 1999,
 };
 enum { WM_APP_CHANNELS = WM_APP + 1, WM_APP_INDEX, WM_APP_SHOW, WM_APP_QUIT, WM_APP_RESULTS, WM_APP_TRAY, WM_APP_SAVED };
@@ -788,7 +788,7 @@ static const struct { const wchar_t *text; int cmd; } Actions[] = {
     { L"Events found", 0 }, { L"Save as CSV…", CMD_EXPORT_CSV }, { L"Save as XML…", CMD_EXPORT_XML },
     { L"Event", 0 }, { L"Event Properties", CMD_PROPERTIES }, { L"Copy", CMD_COPY }, { L"Copy as XML", CMD_COPY_XML },
     { L"Filter by this source", CMD_FILTER_SOURCE }, { L"Filter by this event ID", CMD_FILTER_ID }, { L"Events around this one", CMD_AROUND },
-    { L"Timeline", 0 }, { L"Clear the time range", CMD_CLEAR_RANGE }, { L"Show everything", CMD_RESET_ZOOM },
+    { L"Timeline", 0 }, { L"Clear the time range", CMD_CLEAR_RANGE }, { L"Show everything", CMD_RESET_ZOOM }, { L"Timeline report…", CMD_REPORT },
     { L"QuickEventSearch", 0 }, { L"Settings…", CMD_SETTINGS }, { L"User guide", CMD_GUIDE }, { L"Restart as administrator", CMD_ADMIN }, { L"About", CMD_ABOUT },
 };
 #define NACTIONS ((int)(sizeof(Actions) / sizeof(Actions[0])))
@@ -917,6 +917,8 @@ static void build_menu(void)
     item(chartm, CMD_RESET_ZOOM, L"&Show everything", false);
     item(chartm, CMD_ZOOM_RANGE, L"&Zoom to the time range", false);
     item(chartm, CMD_CLEAR_RANGE, L"&Clear the time range", false);
+    AppendMenuW(chartm, MF_SEPARATOR, 0, NULL);
+    item(chartm, CMD_REPORT, L"Timeline &report (PDF, CSV)…", false);
     AppendMenuW(view, MF_POPUP, (UINT_PTR)chartm, L"&Timeline");
     AppendMenuW(view, MF_SEPARATOR, 0, NULL);
     static const wchar_t *const Themes[] = { L"System theme", L"Light", L"Dark", L"Gray", L"Black" };
@@ -1100,7 +1102,7 @@ static void xml_field(WBuf *b, const wchar_t *tag, const wchar_t *v)
     wb_add(b, L"    <"); wb_add(b, tag); wb_addc(b, '>'); xml_text(b, v); wb_add(b, L"</"); wb_add(b, tag); wb_add(b, L">\r\n");
 }
 
-static bool write_utf8(const wchar_t *path, const wchar_t *text, wchar_t *err, int errcap)
+bool write_utf8(const wchar_t *path, const wchar_t *text, wchar_t *err, int errcap)
 {
     int n = WideCharToMultiByte(CP_UTF8, 0, text, -1, NULL, 0, NULL, NULL);
     char *u = xmalloc((size_t)n + 3);
@@ -1158,6 +1160,28 @@ static void export_results(bool xml)
     else MessageBoxW(hwnd, err, L"QuickEventSearch", MB_ICONWARNING);
     wb_free(&b);
     SetCursor(old);
+}
+
+// The timeline report (report.c) of the events found, as PDF or CSV.
+static void timeline_report(void)
+{
+    if (!nhits) { status(L"No events to report on."); return; }
+    wchar_t path[MAX_PATH];
+    if (!file_dialog(true, L"PDF report (*.pdf)\0*.pdf\0CSV report (*.csv)\0*.csv\0", L"pdf", L"timeline-report.pdf", path)) return;
+    const wchar_t *dot = wcsrchr(path, '.');
+    bool pdf = !(dot && !_wcsicmp(dot, L".csv"));
+    HCURSOR old = SetCursor(LoadCursorW(NULL, IDC_WAIT));
+    wchar_t *text = search_text(), range[80] = L"(none)", err[400];
+    if (range_hi) { wchar_t a[32], b[32]; evt_format_time(range_lo, a, 32); evt_format_time(range_hi, b, 32); swprintf(range, 80, L"%ls to %ls", a, b); }
+    const wchar_t *filter = S.filter >= 0 && S.filter < S.nfilters ? S.filters[S.filter].name : L"Everything";
+    AcquireSRWLockShared(&lock);
+    ReportInfo ri = { store, hits, nhits, text, filter, WhenNames[S.when], range };
+    bool ok = report_timeline(&ri, path, pdf, err, 400);
+    ReleaseSRWLockShared(&lock);
+    xfree(text);
+    SetCursor(old);
+    if (ok) status(L"The timeline report was saved in %ls", path);
+    else MessageBoxW(hwnd, err, L"QuickEventSearch", MB_ICONWARNING);
 }
 
 static void filter_by(bool with_id)
@@ -1383,6 +1407,7 @@ static void command(int id)
     case CMD_SAVE_LOG: save_log(); menu_item = NULL; break;
     case CMD_CLEAR_LOG: clear_log(); menu_item = NULL; break;
     case CMD_OPEN_SAVED: open_saved(); break;
+    case CMD_REPORT: timeline_report(); break;
     case CMD_GUIDE:
     {
         // installed beside the program by setup
@@ -1437,6 +1462,8 @@ static void timeline_menu(POINT pt)
     item(m, CMD_RESET_ZOOM, L"&Show everything\tdouble-click", false);
     item(m, CMD_ZOOM_RANGE, L"&Zoom to the time range", false);
     item(m, CMD_CLEAR_RANGE, L"&Clear the time range\tEsc", false);
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    item(m, CMD_REPORT, L"Timeline &report (PDF, CSV)…", false);
     update_menu(m);
     int id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
     DestroyMenu(m);

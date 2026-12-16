@@ -113,3 +113,26 @@ void timeline_zoom_to_range(void);
 void timeline_view(int64_t *lo, int64_t *hi, int64_t *bin);
 int timeline_bins(int64_t *first, int64_t *bin, int (**counts)[3]);
 void timeline_heat(int heat[7][24]);
+
+// ------------------------------------------------------------------ PDF (pdf.c) and reports (report.c)
+
+typedef struct Pdf Pdf;
+enum { PDF_REGULAR, PDF_BOLD, PDF_MONO };
+Pdf *pdf_new(const char *footer);          // A4, 48 pt margins; the footer on every page with its number
+void pdf_page(Pdf *p);
+void pdf_text(Pdf *p, double x, double y, const wchar_t *s, double size, int font, COLORREF color);   // y: baseline from the top
+void pdf_rect(Pdf *p, double x, double y, double w, double h, COLORREF fill);
+void pdf_line(Pdf *p, double x1, double y1, double x2, double y2, double width, COLORREF color);
+double pdf_width(const wchar_t *s, int n, double size, int font);
+double pdf_y(Pdf *p); double pdf_left(Pdf *p); double pdf_right(Pdf *p);
+void pdf_need(Pdf *p, double h); void pdf_space(Pdf *p, double h); void pdf_move(Pdf *p, double y);
+void pdf_para(Pdf *p, double x, const wchar_t *s, double size, int font, COLORREF color);
+void pdf_heading(Pdf *p, const wchar_t *s, double size);
+void pdf_row(Pdf *p, const double *xs, int cols, const wchar_t *const *cells, double size, int font, COLORREF band);   // band -1: none
+bool pdf_save(Pdf *p, const wchar_t *path, wchar_t *err, int errcap);
+void pdf_free(Pdf *p);
+
+bool write_utf8(const wchar_t *path, const wchar_t *text, wchar_t *err, int errcap);   // with a BOM (app.c)
+
+typedef struct { const Store *store; const int *hits; int nhits; const wchar_t *search, *filter, *when, *range; } ReportInfo;
+bool report_timeline(const ReportInfo *ri, const wchar_t *path, bool pdf, wchar_t *err, int errcap);   // the store read-locked

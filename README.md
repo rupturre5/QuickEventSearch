@@ -1,4 +1,4 @@
-# QuickEventSearch
+﻿# QuickEventSearch
 
 Instant search in the Windows event logs for Windows 10 and 11, written in C (Win32). The window is laid out like
 Event Viewer (the logs on the left, the events and the selected event in the middle, Actions on the right) with
@@ -8,7 +8,7 @@ linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.0.0
+## Status: 1.1.0
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -33,6 +33,10 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   path, maximum size, what happens when full, events, size, dates), Save All Events As (.evtx), Clear Log (saving it
   first if you want); Open Saved Log (.evtx: read into the index under Saved Logs, searchable like the others, kept
   whatever its age) and Remove Saved Log; the events found saved as CSV (UTF-8, opens in Excel) or XML.
+- **Timeline report (M6):** right-click the timeline (or View > Timeline, or Actions): a PDF (the chart, the busiest
+  periods, the day × hour heat map, the top sources, event IDs and logs) or a CSV (every bin, the heat map, every source,
+  ID and log) of the events found. Counts only: no message, account or computer name. The PDF is written by
+  `src\pdf.c` (standard fonts, nothing embedded).
 - **Live (M5):** the program subscribes to every log it reads; new events are in the index and the list within a
   second or two (the status bar shows how many logs it follows). Every 5 minutes it also looks for new logs; live
   changes are saved at most every 5 minutes and on exit.
@@ -56,7 +60,7 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
 | M3 | The timeline: zoom, choosing a time range as a filter, bars / lines / area / heat map (0.4.0, done) |
 | M4 | Event Viewer's actions: Event Properties, filter by source / ID, events around this one, log properties, clear, save as .evtx, open saved logs, CSV / XML (0.5.0, done) |
 | M5 | Live updates, the user guide, release 1.0 (1.0.0, done) |
-| M6 | Timeline report on demand (PDF, CSV) |
+| M6 | Timeline report on demand (PDF, CSV) (1.1.0, done) |
 | M7 | Crash analysis on demand: Windows crash dumps, WER reports and crash events, a probable cause, a report (PDF, CSV) |
 
 ## Building
