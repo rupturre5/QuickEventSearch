@@ -88,3 +88,97 @@ wchar_t *evt_message(const wchar_t *channel, uint64_t record);
 wchar_t *evt_xml(const wchar_t *channel, uint64_t record);
 const wchar_t *evt_level_name(int level);   // "Error", "Warning", ...
 void evt_format_time(int64_t filetime, wchar_t *out, int cap);   // local time, "2026-12-16 09:12:05"
+
+// ------------------------------------------------------------------ numbers and dates in searches (ranges.c)
+
+// [lo, hi): numbers (x, >x, a..b, a-b) and dates in unix seconds (today, last2hours, 2026-12-16, a..b, ...).
+// The value is lower-case.
+bool range_number(const wchar_t *s, int n, int64_t *lo, int64_t *hi);
+bool range_date(const wchar_t *s, int n, int64_t *lo, int64_t *hi);
+#define FILETIME_UNIX_EPOCH 116444736000000000LL   // 1970-01-01 as a FILETIME
+static inline int64_t unix_to_filetime(int64_t u) { return u * 10000000LL + FILETIME_UNIX_EPOCH; }
+
+// ------------------------------------------------------------------ the index: events in memory (store.c)
+
+// Every text (message, source, data, ...) is kept once; ids index it. Each also has a folded copy (lower-case, accents
+// removed) with the same length and place, which searches use. String 0 is "".
+typedef struct {
+    uint32_t name;          // string id
+    uint64_t last_record;   // the newest record read
+    wchar_t error[160];     // why it could not be read ("" when it could); not saved
+} StoreChannel;
+
+typedef struct Store {
+    wchar_t *text, *fold; int64_t text_len, text_cap;
+    int64_t *str_off; int32_t *str_len; int nstr, str_cap;
+    int32_t *slots; int slots_cap;                 // open addressing: string id + 1, 0 = empty
+    StoreChannel *ch; int nch, ch_cap;
+    int n, cap, ndead;
+    int64_t *time;          // FILETIME, UTC
+    uint64_t *record;
+    uint32_t *provider, *message, *data, *task_name, *computer, *user, *pid;
+    uint16_t *id, *task, *channel;
+    uint8_t *level, *dead;
+    volatile LONG64 gen;    // changes whenever the events change
+} Store;
+
+// One event to add; the strings are copied (interned).
+typedef struct {
+    int channel;
+    int64_t time; uint64_t record;
+    const wchar_t *provider, *message, *data, *task_name, *computer, *user;
+    uint32_t pid; uint16_t id, task; uint8_t level;
+} EventIn;
+
+Store *store_new(void);
+void store_free(Store *s);
+uint32_t store_intern(Store *s, const wchar_t *str, int len);
+static inline const wchar_t *store_str(const Store *s, uint32_t id) { return s->text + s->str_off[id]; }
+static inline const wchar_t *store_fold(const Store *s, uint32_t id) { return s->fold + s->str_off[id]; }
+static inline int store_len(const Store *s, uint32_t id) { return s->str_len[id]; }
+int store_channel(Store *s, const wchar_t *name);          // its index (added if new)
+int store_find_channel(const Store *s, const wchar_t *name);   // -1 if not there
+void store_add(Store *s, const EventIn *e);
+int store_live(const Store *s);
+void store_remove_channel(Store *s, int ch, uint64_t below_record);   // records below this one (UINT64_MAX: all)
+void store_prune_before(Store *s, int64_t filetime);
+void store_compact(Store *s);                              // drops removed events and unused strings
+// 0 = OK; otherwise an error message in err. The file: "QESI0001", strings, channels, events.
+int store_save(Store *s, const wchar_t *path, wchar_t *err, int errcap);
+Store *store_load(const wchar_t *path, wchar_t *err, int errcap);
+
+// ------------------------------------------------------------------ reading the logs into the index (collect.c)
+
+typedef struct {
+    Store *store;
+    SRWLOCK *lock;              // held exclusively while events are added (NULL: no lock)
+    int64_t since;              // FILETIME: older events are not kept (the retention)
+    int threads;                // 0: as many as the processor has, at most 8
+    volatile LONG *stop;        // set to stop early (may be NULL)
+    const wchar_t *only;        // read only this log (NULL: every log with events)
+    // progress, read by others
+    volatile LONG channels_total, channels_done, denied;
+    volatile LONG64 events_added;
+} Collect;
+
+// Brings the index up to date: the new events of every log with events (the first time, those since c->since), the
+// events a log no longer has (cleared, overwritten) and those older than c->since removed. Returns the events added.
+int64_t collect_run(Collect *c);
+
+// ------------------------------------------------------------------ searches (query.c)
+
+typedef struct { bool match_case, whole_word, diacritics, regex; } SearchOptions;
+typedef struct Query Query;
+// NULL on error (message in err).
+Query *query_parse(const wchar_t *text, SearchOptions o, wchar_t *err, int errcap);
+void query_free(Query *q);
+int query_limit(const Query *q);   // count:<n>, -1 = none
+// The matching events (store indices), newest first. channels: NULL for every log, else one byte per store channel
+// (non-zero: searched). The caller holds the store's lock (shared) and frees the result.
+int *query_run(Query *q, const Store *s, const uint8_t *channels, int *n);
+
+// ------------------------------------------------------------------ where the data goes
+
+// %LOCALAPPDATA%\QuickEventSearch (created): the index holds what the logs hold, Security too, so it stays in the
+// user's own profile. QUICKEVENTSEARCH_HOME, when set, is used instead.
+const wchar_t *data_dir(void);

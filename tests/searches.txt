@@ -1,0 +1,30 @@
+# qes batch <index.qes> tests\searches.txt: each search, its count and time
+service
+error
+level:error
+level:critical;error
+id:7036
+id:7000-7045
+id:41;1001;6008
+source:kernel-power
+log:system level:warning
+"failed to start"
+fail*start
+regex:"fail(ed|ure)"
+case:Windows
+ww:update
+update !log:application
+<error | warning> log:system
+date:today
+date:last2hours
+date:thisweek level:error
+date:2026-12-01..2026-12-10
+user:system
+data:0x
+msg:powershell
+notepad | explorer | chrome
+a
+e
+x
+!e
+count:10 error

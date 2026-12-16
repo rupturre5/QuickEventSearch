@@ -101,6 +101,8 @@ wchar_t fold_char(wchar_t c)
 {
     if (c >= 0xC0 && c <= 0xFF) return Latin1[c - 0xC0];
     if (c >= 0x100 && c <= 0x17F) return ExtA[c - 0x100];
+    // Romanian S and T with comma below (Latin Extended-B), as written today (QuickEventSearch)
+    if (c >= 0x218 && c <= 0x21B) return (wchar_t[]){ 'S', 's', 'T', 't' }[c - 0x218];
     return c;
 }
 

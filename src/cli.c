@@ -1,4 +1,8 @@
-// qes.exe: QuickEventSearch from the command line (tests and measurements). M0: the event log reader.
+// qes.exe: QuickEventSearch from the command line (tests and measurements).
+//   qes index <file.qes> [days] [threads]   builds the index (or brings the saved one up to date) and saves it
+//   qes search <file.qes> <search> [n]      the newest n matches (default 20) and the time taken
+//   qes batch <file.qes> <searches.txt>     each search (one a line): its count and time
+//   qes stats <file.qes>                    events, logs, strings, size
 //   qes channels [--all]           the logs with events (--all: every log), with type and record count
 //   qes latest <log> [n]           the newest n events of a log (default 20)
 //   qes message <log> <record>     an event's message
@@ -14,8 +18,52 @@
 
 static int usage(void)
 {
-    fwprintf(stderr, L"usage: qes channels [--all] | latest <log> [n] | message <log> <record> | xml <log> <record> | version\n");
+    fwprintf(stderr, L"usage: qes index <file.qes> [days] [threads] | search <file.qes> <search> [n] | batch <file.qes> <searches.txt>\n"
+                     L"     | stats <file.qes> | channels [--all] | latest <log> [n] | message <log> <record> | xml <log> <record> | version\n");
     return 2;
+}
+
+static double ms_since(LARGE_INTEGER t0)
+{
+    LARGE_INTEGER f, t; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t);
+    return (double)(t.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
+}
+
+static Store *open_index(const wchar_t *path)
+{
+    wchar_t err[400];
+    Store *s = store_load(path, err, 400);
+    if (!s) fwprintf(stderr, L"%ls\n", err);
+    return s;
+}
+
+static void print_event(const Store *s, int i)
+{
+    wchar_t when[32];
+    evt_format_time(s->time[i], when, 32);
+    const wchar_t *msg = store_str(s, s->message[i]);
+    if (!*msg) msg = store_str(s, s->data[i]);
+    wchar_t line[121]; int k = 0;
+    for (; msg[k] && k < 120; k++) line[k] = msg[k] == '\r' || msg[k] == '\n' || msg[k] == '\t' ? ' ' : msg[k];
+    line[k] = 0;
+    wprintf(L"%-11ls %ls  %5u  %-28.28ls %-36.36ls %ls\n", evt_level_name(s->level[i]), when, s->id[i], store_str(s, s->ch[s->channel[i]].name),
+            store_str(s, s->provider[i]), line);
+}
+
+static int run_search(Store *s, const wchar_t *text, int show, bool quiet)
+{
+    wchar_t err[400];
+    SearchOptions o = { 0 };
+    LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
+    Query *q = query_parse(text, o, err, 400);
+    if (!q) { wprintf(L"%-40ls error: %ls\n", text, err); return -1; }
+    int n = 0;
+    int *hits = query_run(q, s, NULL, &n);
+    double ms = ms_since(t0);
+    if (!quiet) for (int i = 0; i < n && i < show; i++) print_event(s, hits[i]);
+    wprintf(quiet ? L"%8d  %8.2f ms  %ls\n" : L"%d matches in %.2f ms\n", n, ms, text);
+    xfree(hits); query_free(q);
+    return n;
 }
 
 int wmain(int argc, wchar_t **argv)
@@ -25,6 +73,94 @@ int wmain(int argc, wchar_t **argv)
     if (argc < 2) return usage();
     const wchar_t *cmd = argv[1];
     if (!wcscmp(cmd, L"version")) { wprintf(L"QuickEventSearch %ls\n", QES_VERSION_SHORT); return 0; }
+    if (!wcscmp(cmd, L"index") && argc >= 3)
+    {
+        int days = argc > 3 ? _wtoi(argv[3]) : 90;
+        if (days <= 0) return usage();
+        wchar_t err[400];
+        LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
+        Store *s = GetFileAttributesW(argv[2]) != INVALID_FILE_ATTRIBUTES ? open_index(argv[2]) : store_new();
+        if (!s) return 1;
+        double load = ms_since(t0);
+        FILETIME now; GetSystemTimeAsFileTime(&now);
+        Collect c = { 0 };
+        c.store = s; c.threads = argc > 4 ? _wtoi(argv[4]) : 0;
+        c.since = (((int64_t)now.dwHighDateTime << 32) | now.dwLowDateTime) - (int64_t)days * 86400 * 10000000LL;
+        QueryPerformanceCounter(&t0);
+        int64_t added = collect_run(&c);
+        double read = ms_since(t0);
+        QueryPerformanceCounter(&t0);
+        if (store_save(s, argv[2], err, 400)) { fwprintf(stderr, L"%ls\n", err); store_free(s); return 1; }
+        double save = ms_since(t0);
+        int unreadable = 0;
+        for (int i = 0; i < s->nch; i++) if (s->ch[i].error[0]) { unreadable++; wprintf(L"  %ls: %ls\n", store_str(s, s->ch[i].name), s->ch[i].error); }
+        wprintf(L"%lld events added from %ld logs (%d could not be read) in %.0f ms; %d events, %d strings in the index; load %.0f ms, save %.0f ms\n",
+                (long long)added, c.channels_total, unreadable, read, store_live(s), s->nstr, load, save);
+        store_free(s);
+        return 0;
+    }
+    if (!wcscmp(cmd, L"search") && argc >= 4)
+    {
+        Store *s = open_index(argv[2]);
+        if (!s) return 1;
+        int r = run_search(s, argv[3], argc > 4 ? _wtoi(argv[4]) : 20, false);
+        store_free(s);
+        return r < 0 ? 1 : 0;
+    }
+    if (!wcscmp(cmd, L"batch") && argc >= 4)
+    {
+        Store *s = open_index(argv[2]);
+        if (!s) return 1;
+        FILE *f = _wfopen(argv[3], L"rt, ccs=UTF-8");
+        if (!f) { fwprintf(stderr, L"could not open %ls\n", argv[3]); store_free(s); return 1; }
+        wchar_t line[1000]; int bad = 0;
+        while (fgetws(line, 1000, f))
+        {
+            size_t l = wcslen(line);
+            while (l && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = 0;
+            if (!l || line[0] == '#') continue;
+            if (run_search(s, line, 0, true) < 0) bad++;
+        }
+        fclose(f); store_free(s);
+        return bad ? 1 : 0;
+    }
+    if (!wcscmp(cmd, L"stats") && argc >= 3)
+    {
+        LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
+        Store *s = open_index(argv[2]);
+        if (!s) return 1;
+        double ms = ms_since(t0);
+        int64_t mn = INT64_MAX, mx = 0;
+        for (int i = 0; i < s->n; i++) { if (s->time[i] < mn) mn = s->time[i]; if (s->time[i] > mx) mx = s->time[i]; }
+        wchar_t a[32] = L"", b[32] = L"";
+        if (s->n) { evt_format_time(mn, a, 32); evt_format_time(mx, b, 32); }
+        wprintf(L"%d events in %d logs, %ls .. %ls; %d strings, %.1f MB of text; loaded in %.0f ms\n", store_live(s), s->nch, a, b, s->nstr,
+                (double)s->text_len * 2 / 1048576.0, ms);
+        // the text by column (each text counted once, in the first column that uses it) and the largest texts
+        static const wchar_t *const names[] = { L"message", L"data", L"provider", L"task", L"computer", L"user" };
+        uint32_t *cols[] = { s->message, s->data, s->provider, s->task_name, s->computer, s->user };
+        uint8_t *seen = xcalloc((size_t)s->nstr, 1);
+        for (int c = 0; c < 6; c++)
+        {
+            int64_t chars = 0; int strings = 0;
+            for (int i = 0; i < s->n; i++) if (!seen[cols[c][i]]) { seen[cols[c][i]] = 1; chars += store_len(s, cols[c][i]); strings++; }
+            wprintf(L"  %-9ls %7d texts, %8.1f MB\n", names[c], strings, (double)chars * 2 / 1048576.0);
+        }
+        xfree(seen);
+        int top[5] = { 0 };
+        for (int i = 1; i < s->nstr; i++)
+            for (int k = 0; k < 5; k++)
+                if (!top[k] || store_len(s, i) > store_len(s, top[k])) { for (int j = 4; j > k; j--) top[j] = top[j - 1]; top[k] = i; break; }
+        for (int k = 0; k < 5 && top[k]; k++)
+        {
+            int use = 0, col = -1, ev = -1;
+            for (int c = 0; c < 6; c++) for (int i = 0; i < s->n; i++) if (cols[c][i] == (uint32_t)top[k]) { use++; if (col < 0) { col = c; ev = i; } }
+            wprintf(L"  largest: %d chars, %ls of %d events, e.g. %ls id %u\n", store_len(s, top[k]), col >= 0 ? names[col] : L"-", use,
+                    ev >= 0 ? store_str(s, s->provider[ev]) : L"-", ev >= 0 ? s->id[ev] : 0);
+        }
+        store_free(s);
+        return 0;
+    }
     if (!wcscmp(cmd, L"channels"))
     {
         bool all = argc > 2 && !wcscmp(argv[2], L"--all");

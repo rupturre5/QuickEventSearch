@@ -1,0 +1,383 @@
+// A small backtracking regular-expression engine for regex: and Search > Enable regex (Windows has none built in).
+// Supports what searches use: literals and escapes, ., [...] and [^...] with ranges, \d \D \w \W \s \S \b \B, ^ $,
+// groups (...) and (?:...), alternation |, quantifiers * + ? {n} {n,} {n,m} and their lazy forms (*? etc.).
+// Matching is "is there a match anywhere" (Regex.IsMatch), optionally ignoring case.
+#include "regex.h"
+#include <stdio.h>
+#include <string.h>
+#include <wctype.h>
+
+typedef enum { R_CHAR, R_ANY, R_CLASS, R_BOL, R_EOL, R_WORDB, R_NWORDB, R_GROUP, R_ALT } RType;
+
+typedef struct RNode RNode;
+typedef struct { wchar_t lo, hi; } Range;
+struct RNode {
+    RType type;
+    wchar_t c;                     // R_CHAR
+    Range *ranges; int nranges;    // R_CLASS
+    bool negate;
+    RNode **alts; int nalts;       // R_GROUP: alternatives, each a sequence (R_ALT)
+    RNode **seq; int nseq;         // R_ALT: a sequence of atoms
+    int min, max;                  // repetition of this atom (max -1 = unbounded)
+    bool lazy;
+};
+
+struct Regex { RNode *root; bool icase; void **allocs; int nalloc, cap; };
+
+static void *ralloc(Regex *re, size_t n)
+{
+    void *p = xcalloc(1, n);
+    if (re->nalloc == re->cap) { re->cap = re->cap ? re->cap * 2 : 32; re->allocs = xrealloc(re->allocs, (size_t)re->cap * sizeof(void *)); }
+    re->allocs[re->nalloc++] = p;
+    return p;
+}
+
+void regex_free(Regex *re)
+{
+    if (!re) return;
+    for (int i = 0; i < re->nalloc; i++) xfree(re->allocs[i]);
+    xfree(re->allocs); xfree(re);
+}
+
+typedef struct { Regex *re; const wchar_t *p; int i, n; const wchar_t *err; } RP;
+
+static void add_range(Regex *re, RNode *c, wchar_t lo, wchar_t hi)
+{
+    Range *r = ralloc(re, ((size_t)c->nranges + 1) * sizeof(Range));
+    if (c->nranges) memcpy(r, c->ranges, (size_t)c->nranges * sizeof(Range));
+    r[c->nranges].lo = lo; r[c->nranges].hi = hi;
+    c->ranges = r; c->nranges++;
+}
+
+// \d \w \s as ranges (ASCII digits/letters/underscore, white space); \D \W \S negate a nested class.
+static void class_escape(Regex *re, RNode *c, wchar_t e)
+{
+    switch (towlower(e))
+    {
+    case 'd': add_range(re, c, '0', '9'); break;
+    case 'w': add_range(re, c, 'a', 'z'); add_range(re, c, 'A', 'Z'); add_range(re, c, '0', '9'); add_range(re, c, '_', '_'); add_range(re, c, 0xC0, 0x24F); break;
+    case 's': add_range(re, c, ' ', ' '); add_range(re, c, '\t', '\r'); add_range(re, c, 0xA0, 0xA0); break;
+    }
+}
+
+static wchar_t simple_escape(wchar_t e)
+{
+    switch (e) { case 'n': return '\n'; case 't': return '\t'; case 'r': return '\r'; case 'f': return '\f'; case 'v': return '\v'; case '0': return 0; }
+    return e;
+}
+
+static RNode *parse_alt(RP *p);
+
+static RNode *new_node(RP *p, RType t) { RNode *n = ralloc(p->re, sizeof(RNode)); n->type = t; n->min = n->max = 1; return n; }
+
+static RNode *parse_class(RP *p)
+{
+    RNode *c = new_node(p, R_CLASS);
+    p->i++;   // [
+    if (p->i < p->n && p->p[p->i] == '^') { c->negate = true; p->i++; }
+    bool first = true;
+    while (p->i < p->n && (p->p[p->i] != ']' || first))
+    {
+        first = false;
+        wchar_t a = p->p[p->i++];
+        if (a == '\\' && p->i < p->n)
+        {
+            wchar_t e = p->p[p->i++];
+            if (wcschr(L"dwsDWS", e))
+            {
+                if (iswupper(e)) { p->err = L"\\D, \\W and \\S are not supported inside [ ]"; return c; }
+                class_escape(p->re, c, e);
+                continue;
+            }
+            a = simple_escape(e);
+        }
+        wchar_t b = a;
+        if (p->i + 1 < p->n && p->p[p->i] == '-' && p->p[p->i + 1] != ']')
+        {
+            p->i++;
+            b = p->p[p->i++];
+            if (b == '\\' && p->i < p->n) b = simple_escape(p->p[p->i++]);
+            if (b < a) { p->err = L"a range is reversed (z-a)"; return c; }
+        }
+        add_range(p->re, c, a, b);
+    }
+    if (p->i >= p->n) { p->err = L"a [ has no ]"; return c; }
+    p->i++;   // ]
+    return c;
+}
+
+static RNode *parse_atom(RP *p)
+{
+    wchar_t ch = p->p[p->i];
+    if (ch == '(')
+    {
+        p->i++;
+        if (p->i + 1 < p->n && p->p[p->i] == '?' && p->p[p->i + 1] == ':') p->i += 2;
+        else if (p->i < p->n && p->p[p->i] == '?') { p->err = L"(? groups other than (?: are not supported"; return NULL; }
+        RNode *g = parse_alt(p);
+        if (p->err) return g;
+        if (p->i >= p->n || p->p[p->i] != ')') { p->err = L"a ( has no )"; return g; }
+        p->i++;
+        return g;
+    }
+    if (ch == '[') return parse_class(p);
+    p->i++;
+    if (ch == '.') return new_node(p, R_ANY);
+    if (ch == '^') return new_node(p, R_BOL);
+    if (ch == '$') return new_node(p, R_EOL);
+    if (ch == '\\')
+    {
+        if (p->i >= p->n) { p->err = L"the pattern ends with \\"; return NULL; }
+        wchar_t e = p->p[p->i++];
+        if (e == 'b') return new_node(p, R_WORDB);
+        if (e == 'B') return new_node(p, R_NWORDB);
+        if (wcschr(L"dwsDWS", e)) { RNode *c = new_node(p, R_CLASS); class_escape(p->re, c, e); c->negate = iswupper(e) != 0; return c; }
+        RNode *n = new_node(p, R_CHAR); n->c = simple_escape(e);
+        return n;
+    }
+    if (ch == ')' ) { p->err = L"a ) has no ("; return NULL; }
+    if (ch == '*' || ch == '+' || ch == '?') { p->err = L"a quantifier follows nothing"; return NULL; }
+    RNode *n = new_node(p, R_CHAR); n->c = ch;
+    return n;
+}
+
+static bool parse_int(RP *p, int *v)
+{
+    int s = p->i, x = 0;
+    while (p->i < p->n && iswdigit(p->p[p->i]) && x < 100000) x = x * 10 + (p->p[p->i++] - '0');
+    *v = x;
+    return p->i > s;
+}
+
+static void parse_quant(RP *p, RNode *a)
+{
+    if (p->i >= p->n) return;
+    wchar_t q = p->p[p->i];
+    int lo, hi;
+    if (q == '*') { lo = 0; hi = -1; p->i++; }
+    else if (q == '+') { lo = 1; hi = -1; p->i++; }
+    else if (q == '?') { lo = 0; hi = 1; p->i++; }
+    else if (q == '{')
+    {
+        int save = p->i;
+        p->i++;
+        if (!parse_int(p, &lo)) { p->i = save; return; }   // a literal {
+        hi = lo;
+        if (p->i < p->n && p->p[p->i] == ',') { p->i++; if (!parse_int(p, &hi)) hi = -1; }
+        if (p->i >= p->n || p->p[p->i] != '}') { p->i = save; return; }
+        p->i++;
+        if (hi >= 0 && hi < lo) { p->err = L"{n,m} with m < n"; return; }
+    }
+    else return;
+    if (a->type == R_BOL || a->type == R_EOL || a->type == R_WORDB || a->type == R_NWORDB) { p->err = L"an anchor cannot be repeated"; return; }
+    a->min = lo; a->max = hi;
+    if (p->i < p->n && p->p[p->i] == '?') { a->lazy = true; p->i++; }
+    if (p->i < p->n && (p->p[p->i] == '*' || p->p[p->i] == '+' || (p->p[p->i] == '?' && !a->lazy))) p->err = L"nested quantifier";
+}
+
+static RNode *parse_seq(RP *p)
+{
+    RNode *s = new_node(p, R_ALT);
+    int cap = 0;
+    while (p->i < p->n && p->p[p->i] != '|' && p->p[p->i] != ')' && !p->err)
+    {
+        RNode *a = parse_atom(p);
+        if (p->err) break;
+        parse_quant(p, a);
+        if (s->nseq == cap)
+        {
+            cap = cap ? cap * 2 : 8;
+            RNode **ns = ralloc(p->re, (size_t)cap * sizeof(RNode *));
+            if (s->nseq) memcpy(ns, s->seq, (size_t)s->nseq * sizeof(RNode *));
+            s->seq = ns;
+        }
+        s->seq[s->nseq++] = a;
+    }
+    return s;
+}
+
+static RNode *parse_alt(RP *p)
+{
+    RNode *g = new_node(p, R_GROUP);
+    int cap = 0;
+    while (true)
+    {
+        RNode *s = parse_seq(p);
+        if (g->nalts == cap)
+        {
+            cap = cap ? cap * 2 : 4;
+            RNode **na = ralloc(p->re, (size_t)cap * sizeof(RNode *));
+            if (g->nalts) memcpy(na, g->alts, (size_t)g->nalts * sizeof(RNode *));
+            g->alts = na;
+        }
+        g->alts[g->nalts++] = s;
+        if (p->err || p->i >= p->n || p->p[p->i] != '|') break;
+        p->i++;
+    }
+    return g;
+}
+
+Regex *regex_compile(const wchar_t *pattern, bool icase, wchar_t *err, int errcap)
+{
+    Regex *re = xcalloc(1, sizeof(Regex));
+    re->icase = icase;
+    RP p = { re, pattern, 0, (int)wcslen(pattern), NULL };
+    re->root = parse_alt(&p);
+    if (!p.err && p.i < p.n) p.err = L"a ) has no (";
+    if (p.err) { swprintf(err, errcap, L"Bad regex: %ls", p.err); regex_free(re); return NULL; }
+    return re;
+}
+
+// ------------------------------------------------------------------ matching (backtracking with continuations)
+
+typedef struct Cont { const RNode *seq; int pos; const struct Cont *next; const RNode *rep; int count, start; } Cont;
+typedef struct { const wchar_t *s; int n; bool icase; int steps; int depth; int64_t chars; } M;
+
+static bool word(wchar_t c) { return c == '_' || IsCharAlphaNumericW(c); }
+
+static wchar_t fold(const M *m, wchar_t c)
+{
+    if (!m->icase) return c;
+    if (c < 128) return (wchar_t)(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    wchar_t r = c; CharLowerBuffW(&r, 1); return r;
+}
+
+static bool in_class(const M *m, const RNode *c, wchar_t ch)
+{
+    bool hit = false;
+    for (int k = 0; k < c->nranges && !hit; k++)
+    {
+        const Range *r = &c->ranges[k];
+        if (ch >= r->lo && ch <= r->hi) hit = true;
+        else if (m->icase)
+        {
+            wchar_t l = fold(m, ch), u = (wchar_t)towupper(ch);
+            hit = (l >= r->lo && l <= r->hi) || (u >= r->lo && u <= r->hi);
+        }
+    }
+    return hit != c->negate;
+}
+
+static bool match_cont(M *m, const Cont *k, int i);
+
+// One occurrence of a single-character atom at i: the position after it, or -1.
+static int one(M *m, const RNode *a, int i)
+{
+    if (i >= m->n) return -1;
+    // Character budget: greedy/lazy scans and continuation atoms examine O(n) characters per start
+    // without bumping steps -- cap the total so pathological patterns fail fast instead of hanging.
+    if (++m->chars > (int64_t)m->n * 6 + 4000000) return -1;
+    switch (a->type)
+    {
+    case R_CHAR: return fold(m, m->s[i]) == fold(m, a->c) ? i + 1 : -1;
+    case R_ANY: return m->s[i] != '\n' ? i + 1 : -1;
+    case R_CLASS: return in_class(m, a, m->s[i]) ? i + 1 : -1;
+    default: return -1;
+    }
+}
+
+static bool match_group(M *m, const RNode *g, int i, const Cont *after)
+{
+    // A repeated group recurses one frame per character consumed: cap the depth so (a|b)* on long
+    // content cannot blow the 256 KB worker stack -- it fails the match instead of crashing.
+    if (++m->depth > 1000) { m->depth--; return false; }
+    bool ok = false;
+    for (int k = 0; k < g->nalts; k++)
+    {
+        Cont c = { g->alts[k], 0, after, NULL, 0, 0 };
+        if (match_cont(m, &c, i)) { ok = true; break; }
+    }
+    m->depth--;
+    return ok;
+}
+
+// Repetition of atom a (count done so far) at i, then the rest (after).
+static bool match_rep(M *m, const RNode *a, int count, int i, const Cont *after, int last)
+{
+    if (++m->steps > 2000000) return false;   // a pathological pattern: give up rather than hang
+    bool more = a->max < 0 || count < a->max;
+    bool enough = count >= a->min;
+    if (a->type == R_GROUP)
+    {
+        Cont again = { NULL, 0, after, a, count + 1, i };   // after one more pass, come back here
+        if (a->lazy)
+        {
+            if (enough && match_cont(m, after, i)) return true;
+            return more && i != last && match_group(m, a, i, &again);
+        }
+        if (more && i != last && match_group(m, a, i, &again)) return true;
+        return enough && match_cont(m, after, i);
+    }
+    if (a->lazy)
+    {
+        while (true)
+        {
+            if (count >= a->min && match_cont(m, after, i)) return true;
+            if (a->max >= 0 && count >= a->max) return false;
+            int j = one(m, a, i);
+            if (j < 0) return false;
+            i = j; count++;
+        }
+    }
+    // greedy: take as many as possible, then give back one at a time
+    int pos[1];
+    int start = i, n = 0;
+    int *stack = NULL; int cap = 0;
+    (void)pos;
+    while (a->max < 0 || count + n < a->max)
+    {
+        int j = one(m, a, i);
+        if (j < 0) break;
+        if (n == cap) { cap = cap ? cap * 2 : 64; stack = xrealloc(stack, (size_t)cap * sizeof(int)); }
+        stack[n++] = i;
+        i = j;
+    }
+    bool ok = false;
+    while (true)
+    {
+        if (count + n >= a->min && match_cont(m, after, i)) { ok = true; break; }
+        if (n == 0) break;
+        i = stack[--n];
+    }
+    (void)start;
+    xfree(stack);
+    return ok;
+}
+
+static bool match_cont(M *m, const Cont *k, int i)
+{
+    if (!k) return true;
+    if (k->rep) return match_rep(m, k->rep, k->count, i, k->next, k->start);
+    if (k->pos >= k->seq->nseq) return match_cont(m, k->next, i);
+    const RNode *a = k->seq->seq[k->pos];
+    Cont rest = { k->seq, k->pos + 1, k->next, NULL, 0, 0 };
+    switch (a->type)
+    {
+    case R_BOL: return i == 0 && match_cont(m, &rest, i);
+    case R_EOL: return (i == m->n || (i == m->n - 1 && m->s[i] == '\n')) && match_cont(m, &rest, i);
+    case R_WORDB: case R_NWORDB:
+    {
+        bool b = (i > 0 && word(m->s[i - 1])) != (i < m->n && word(m->s[i]));
+        return (a->type == R_WORDB) == b && match_cont(m, &rest, i);
+    }
+    default: break;
+    }
+    if (a->min == 1 && a->max == 1)
+    {
+        if (a->type == R_GROUP) return match_group(m, a, i, &rest);
+        int j = one(m, a, i);
+        return j >= 0 && match_cont(m, &rest, j);
+    }
+    return match_rep(m, a, 0, i, &rest, -1);
+}
+
+bool regex_match(const Regex *re, const wchar_t *s, int n)
+{
+    M m = { s, n, re->icase, 0, 0, 0 };
+    for (int start = 0; start <= n; start++)
+    {
+        if (match_group(&m, re->root, start, NULL)) return true;
+        if (m.steps > 2000000) return false;
+    }
+    return false;
+}

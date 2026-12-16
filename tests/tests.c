@@ -1,0 +1,201 @@
+// Engine tests: the index (strings, removal, compaction, the file) and the search language, on events made here (no
+// event log is read, so the results do not depend on the computer). qes-tests.exe; exit code 0 when all pass.
+#include "qes.h"
+#include <stdio.h>
+#include <string.h>
+
+static int pass, fail;
+static void check(bool ok, const char *what) { if (ok) pass++; else { fail++; printf("FAIL: %s\n", what); } }
+
+static int64_t ft(int y, int mo, int d, int h)
+{
+    SYSTEMTIME st = { (WORD)y, (WORD)mo, 0, (WORD)d, (WORD)h, 0, 0, 0 };
+    FILETIME f; SystemTimeToFileTime(&st, &f);
+    return ((int64_t)f.dwHighDateTime << 32) | f.dwLowDateTime;
+}
+
+static void add(Store *s, const wchar_t *log, uint64_t rec, int64_t time, uint8_t level, uint16_t id, const wchar_t *provider,
+                const wchar_t *msg, const wchar_t *data, const wchar_t *user)
+{
+    EventIn e = { 0 };
+    e.channel = store_channel(s, log); e.record = rec; e.time = time; e.level = level; e.id = id;
+    e.provider = provider; e.message = msg; e.data = data; e.user = user; e.task_name = L"None"; e.computer = L"PC1";
+    store_add(s, &e);
+}
+
+static Store *sample(void)
+{
+    Store *s = store_new();
+    add(s, L"System", 1, ft(2026, 12, 1, 8), 4, 6005, L"EventLog", L"The Event log service was started.", L"", L"");
+    add(s, L"System", 2, ft(2026, 12, 2, 9), 1, 41, L"Microsoft-Windows-Kernel-Power", L"The system has rebooted without cleanly shutting down first.", L"0 | 0", L"NT AUTHORITY\\SYSTEM");
+    add(s, L"System", 3, ft(2026, 12, 3, 10), 2, 7000, L"Service Control Manager", L"The Spooler service failed to start due to the following error.", L"Spooler | %%1053", L"");
+    add(s, L"Application", 1, ft(2026, 12, 3, 11), 2, 1000, L"Application Error", L"Faulting application name: notepad.exe, version 10.0", L"notepad.exe | 10.0", L"");
+    add(s, L"Application", 2, ft(2026, 12, 4, 12), 3, 1530, L"Microsoft-Windows-User Profiles Service", L"Windows detected your registry file is still in use.", L"", L"PC1\\Ana");
+    add(s, L"Application", 3, ft(2026, 12, 5, 13), 4, 16384, L"Microsoft-Windows-Security-SPP", L"Successfully scheduled Software Protection service for re-start.", L"", L"");
+    add(s, L"Security", 10, ft(2026, 12, 5, 14), 0, 4625, L"Microsoft-Windows-Security-Auditing", L"An account failed to log on. Șters.", L"Ana | 0xc000006d", L"");
+    return s;
+}
+
+static int count(Store *s, const wchar_t *text)
+{
+    wchar_t err[300];
+    SearchOptions o = { 0 };
+    Query *q = query_parse(text, o, err, 300);
+    if (!q) return -1;
+    int n = 0;
+    int *h = query_run(q, s, NULL, &n);
+    xfree(h); query_free(q);
+    return n;
+}
+
+static void expect(Store *s, const wchar_t *text, int want)
+{
+    int got = count(s, text);
+    char what[400];
+    snprintf(what, 400, "%ls: %d (wanted %d)", text, got, want);
+    check(got == want, what);
+}
+
+int main(void)
+{
+    printf("-- strings\n");
+    Store *s = store_new();
+    uint32_t a = store_intern(s, L"Hello", 5), b = store_intern(s, L"Hello", 5), c = store_intern(s, L"Hellö", 5);
+    uint32_t ro = store_intern(s, L"ȘȚșț", 4);
+    check(!wcscmp(store_fold(s, ro), L"stst"), "Romanian ș and ț fold to s and t");
+    check(a == b && a != c && a != 0, "a text is kept once");
+    check(!wcscmp(store_fold(s, c), L"hello"), "the folded copy: lower-case, accents removed");
+    check(store_intern(s, L"", 0) == 0 && store_len(s, 0) == 0, "string 0 is empty");
+    store_free(s);
+
+    printf("-- searches\n");
+    s = sample();
+    expect(s, L"", 7);
+    expect(s, L"service", 4);                    // message, source (Service Control Manager), ...
+    expect(s, L"SERVICE started", 1);
+    expect(s, L"spooler", 1);
+    expect(s, L"4625", 1);                       // a number is also an event ID
+    expect(s, L"id:41", 1);
+    expect(s, L"id:4624-4634", 1);
+    expect(s, L"id:41;6005;7000", 3);
+    expect(s, L"id:>5000", 3);
+    expect(s, L"level:error", 2);
+    expect(s, L"level:critical;error", 3);
+    expect(s, L"level:information", 3);          // LogAlways (0) counts as Information, as Event Viewer shows it
+    expect(s, L"log:system", 3);
+    expect(s, L"log:system level:error", 1);
+    expect(s, L"source:kernel-power", 1);
+    expect(s, L"user:ana", 1);
+    expect(s, L"data:0xc000006d", 1);
+    expect(s, L"msg:notepad", 1);
+    expect(s, L"notepad | spooler", 2);
+    expect(s, L"notepad OR spooler", 2);
+    expect(s, L"!log:system", 4);
+    expect(s, L"NOT log:system", 4);
+    expect(s, L"service !log:system", 2);
+    expect(s, L"<notepad | spooler> level:error", 2);
+    expect(s, L"(notepad | spooler) log:application", 1);
+    expect(s, L"\"failed to start\"", 1);
+    expect(s, L"\"failed start\"", 0);
+    expect(s, L"fail*start", 1);
+    expect(s, L"sters", 1);                      // diacritics ignored
+    expect(s, L"diacritics:sters", 0);
+    expect(s, L"case:spooler", 0);
+    expect(s, L"case:Spooler", 1);
+    expect(s, L"ww:log", 2);                     // "log on" and "Event log", not "EventLog"
+    expect(s, L"regex:\"reboot(ed|ing)\"", 1);
+    expect(s, L"date:2026-12-03", 2);
+    expect(s, L"date:2026-12-02..2026-12-04", 4);
+    expect(s, L"date:>2026-12-04", 2);
+    expect(s, L"count:2", 2);
+    expect(s, L"http://example", 0);             // an unknown field is plain text
+    check(count(s, L"id:abc") < 0, "a bad number is an error");
+    check(count(s, L"level:loud") < 0, "a bad level is an error");
+    check(count(s, L"date:notadate") < 0, "a bad date is an error");
+    check(count(s, L"regex:\"(\"") < 0, "a bad regex is an error");
+    {
+        WBuf deep; wb_init(&deep);
+        for (int i = 0; i < 500; i++) wb_add(&deep, L"<");
+        check(count(s, deep.s) < 0, "nesting too deep is an error, not a crash");
+        wb_free(&deep);
+    }
+    {
+        wchar_t err[200]; SearchOptions o = { 0 };
+        Query *q = query_parse(L"", o, err, 200);
+        int n = 0; int *h = query_run(q, s, NULL, &n);
+        check(n == 7 && s->time[h[0]] >= s->time[h[1]] && s->time[h[5]] >= s->time[h[6]], "newest first");
+        uint8_t only[8] = { 0 };
+        only[store_find_channel(s, L"Application")] = 1;
+        xfree(h); h = query_run(q, s, only, &n);
+        check(n == 3, "searched in one log");
+        xfree(h); query_free(q);
+    }
+
+    printf("-- removal and compaction\n");
+    int sys = store_find_channel(s, L"System");
+    store_remove_channel(s, sys, 3);             // records 1 and 2 overwritten
+    expect(s, L"log:system", 1);
+    check(s->ch[sys].last_record == 3, "the newest record read stays");
+    store_prune_before(s, ft(2026, 12, 4, 0));
+    expect(s, L"", 3);
+    int strings = s->nstr;
+    store_compact(s);
+    check(s->n == 3 && s->ndead == 0 && s->nstr < strings, "compaction drops the events and the texts no longer used");
+    expect(s, L"service", 2);
+    expect(s, L"4625", 1);
+    store_remove_channel(s, sys, UINT64_MAX);
+    check(s->ch[sys].last_record == 0, "a cleared log is read again from the start");
+
+    printf("-- the file\n");
+    wchar_t tmp[MAX_PATH], path[MAX_PATH], err[400];
+    GetTempPathW(MAX_PATH, tmp);
+    swprintf(path, MAX_PATH, L"%lsqes-test-%lu.qes", tmp, GetCurrentProcessId());
+    store_free(s);
+    s = sample();
+    check(store_save(s, path, err, 400) == 0, "saved");
+    Store *t = store_load(path, err, 400);
+    check(t && t->n == 7 && t->nch == s->nch && t->ch[store_find_channel(t, L"Security")].last_record == 10, "loaded back: events and logs");
+    if (t)
+    {
+        expect(t, L"service", 4);
+        expect(t, L"user:ana", 1);
+        check(store_intern(t, L"EventLog", 8) == t->provider[0], "the loaded texts are found again (not added twice)");
+        store_free(t);
+    }
+    // damaged files: an error, never a crash
+    HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    LARGE_INTEGER size; GetFileSizeEx(h, &size);
+    char *buf = xmalloc((size_t)size.QuadPart); DWORD r;
+    ReadFile(h, buf, (DWORD)size.QuadPart, &r, NULL);
+    CloseHandle(h);
+    int survived = 0, rejected = 0;
+    for (int k = 0; k < 200; k++)
+    {
+        char *bad = xmalloc((size_t)size.QuadPart);
+        memcpy(bad, buf, (size_t)size.QuadPart);
+        DWORD len = (DWORD)size.QuadPart;
+        if (k % 4 == 0) len = (DWORD)(k * 7919u % len);                      // cut short
+        else for (int j = 0; j < 4; j++) bad[(k * 104729u + j * 7u) % len] ^= (char)(1 + k % 255);   // bytes changed
+        h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        DWORD w; WriteFile(h, bad, len, &w, NULL); CloseHandle(h);
+        Store *x = store_load(path, err, 400);
+        if (x) { count(x, L"service"); count(x, L"id:41"); store_free(x); }
+        else rejected++;
+        survived++;
+        xfree(bad);
+    }
+    check(survived == 200 && rejected > 0, "200 damaged files: each rejected or searched, none crashed");
+    xfree(buf);
+    DeleteFileW(path);
+    store_free(s);
+
+    printf("-- ranges\n");
+    int64_t lo, hi;
+    check(range_number(L"4624-4634", 9, &lo, &hi) && lo == 4624 && hi == 4635, "a-b");
+    check(range_date(L"today", 5, &lo, &hi) && hi - lo >= 23 * 3600 && hi - lo <= 25 * 3600, "today is a day");
+    check(range_date(L"last2hours", 10, &lo, &hi) && hi - lo >= 7200 && hi - lo <= 7202, "last2hours");
+    check(!range_date(L"2026-13-01", 10, &lo, &hi), "month 13 is not a date");
+
+    printf("Engine tests: %d passed, %d failed\n", pass, fail);
+    return fail ? 1 : 0;
+}

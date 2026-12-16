@@ -10,7 +10,7 @@ rem The files of other versions are removed from dist (git keeps them). Setup in
 rem name (QuickEventSearch.exe), so shortcuts, the start entry and updates keep working from one version to the next.
 rem Needs Visual Studio Build Tools with the C++ workload (cl.exe) and a Windows 10/11 SDK; found with vswhere.
 rem   build-native.cmd        build
-rem   build-native.cmd test   build and run the tests (setup: install, update, uninstall in a test folder)
+rem   build-native.cmd test   build and run the tests (engine, and setup: install, update, uninstall in a test folder)
 setlocal
 cd /d "%~dp0"
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -34,7 +34,7 @@ if not exist dist mkdir dist
 rem /MT: the C runtime is linked in, so the program needs nothing installed.  /utf-8: the sources are UTF-8.
 set "CFLAGS=/nologo /O2 /W3 /utf-8 /MT /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /Foobj\"
 set "LIBS=kernel32.lib user32.lib advapi32.lib shell32.lib ole32.lib wevtapi.lib"
-set "CORE=src\util.c src\evt.c"
+set "CORE=src\util.c src\evt.c src\regex.c src\ranges.c src\store.c src\collect.c src\query.c"
 set "SETUPLIBS=kernel32.lib user32.lib advapi32.lib shell32.lib ole32.lib gdi32.lib comctl32.lib version.lib wevtapi.lib"
 set "GUIDE="
 if exist docs\QuickEventSearch-User-Guide.pdf set "GUIDE=/dGUIDE"
@@ -52,7 +52,8 @@ echo Building bin\QuickEventSearch-Setup.exe ...
 if not defined GUIDE echo   (no docs\QuickEventSearch-User-Guide.pdf: the setup is built without the guide)
 rc /nologo %GUIDE% /fo obj\setup.res setup\setup.rc || (echo Build failed. & exit /b 1)
 cl %CFLAGS% setup\setup.c setup\engine.c obj\setup.res /Fe:bin\QuickEventSearch-Setup.exe /link /SUBSYSTEM:WINDOWS %SETUPLIBS% || (echo Build failed. & exit /b 1)
-echo Building bin\setup-tests.exe ...
+echo Building bin\qes-tests.exe and setup-tests.exe ...
+cl %CFLAGS% /Isrc %CORE% tests\tests.c /Fe:bin\qes-tests.exe /link %LIBS% || (echo Build failed. & exit /b 1)
 cl %CFLAGS% setup\engine.c tests\setup_tests.c /Fe:bin\setup-tests.exe /link %SETUPLIBS% || (echo Build failed. & exit /b 1)
 
 del /q dist\QuickEventSearch-*.exe dist\QuickEventSearch-*.pdf dist\qes-*.exe 2>nul
@@ -63,4 +64,5 @@ copy /y bin\qes.exe "dist\qes-%VER%.exe" >nul
 if defined GUIDE copy /y docs\QuickEventSearch-User-Guide.pdf "dist\QuickEventSearch-User-Guide-%VER%.pdf" >nul
 echo Built dist\QuickEventSearch-%VER%.exe, QuickEventSearch-Setup-%VER%.exe, QuickEventSearch-Uninstall-%VER%.exe and qes-%VER%.exe
 if /i not "%~1"=="test" exit /b 0
+bin\qes-tests.exe || exit /b 1
 bin\setup-tests.exe bin\QuickEventSearch.exe || exit /b 1
