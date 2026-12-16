@@ -283,7 +283,7 @@ bool report_crash(const CrashReport *r, const wchar_t *path, bool pdf, wchar_t *
     if (!pdf)
     {
         WBuf b; wb_init(&b);
-        wb_add(&b, L"Kind,Finding,Times,First,Last,Code,Parameters,Module,Version,Company,Description,Program,What it means,Probable cause,Confidence,Seen in\r\n");
+        wb_add(&b, L"Kind,Finding,Times,First,Last,Code,Parameters,Module,Version,Company,Description,Program,What it means,Probable cause,Confidence,Seen in,Stack\r\n");
         for (int i = 0; i < r->n; i++)
         {
             const CrashFinding *x = &r->f[i];
@@ -295,7 +295,34 @@ bool report_crash(const CrashReport *r, const wchar_t *path, bool pdf, wchar_t *
             const wchar_t *f[16] = { crash_kind_name(x->kind), x->title, n, a, z, code, par, x->module, x->version, x->company, x->desc, x->app, x->meaning, x->cause,
                                      crash_confidence(x->confidence), x->evidence };
             for (int c = 0; c < 16; c++) { if (c) wb_addc(&b, ','); csv_cell(&b, f[c]); }
+            wb_addc(&b, ',');
+            wchar_t *st = x->stack ? wdup(x->stack) : wdup(L"");      // one cell: frames joined by " | "
+            for (wchar_t *q = st; *q; q++) if (*q == '\r') *q = ' '; else if (*q == '\n') *q = '|';
+            for (size_t n = wcslen(st); n && (st[n - 1] == ' ' || st[n - 1] == '|'); n--) st[n - 1] = 0;
+            csv_cell(&b, st); xfree(st);
             wb_add(&b, L"\r\n");
+        }
+        if (r->nsus)
+        {
+            wb_add(&b, L"\r\nSuspect,Module,Company,Description,Crashes,Confidence\r\n");
+            for (int i = 0; i < r->nsus; i++)
+            {
+                wchar_t k[16], n[16]; swprintf(k, 16, L"%d", i + 1); swprintf(n, 16, L"%d", r->sus[i].crashes);
+                const wchar_t *f[6] = { k, r->sus[i].module, r->sus[i].company, r->sus[i].desc, n, crash_confidence(r->sus[i].confidence) };
+                for (int c = 0; c < 6; c++) { if (c) wb_addc(&b, ','); csv_cell(&b, f[c]); }
+                wb_add(&b, L"\r\n");
+            }
+        }
+        if (r->config)
+        {
+            wb_add(&b, L"\r\nCrash dump settings\r\n");
+            for (const wchar_t *q = r->config; *q; )
+            {
+                const wchar_t *e = wcschr(q, '\n'); int len = e ? (int)(e - q) : (int)wcslen(q);
+                if (len && q[len - 1] == '\r') len--;
+                wchar_t *ln = wdupn(q, len); csv_cell(&b, ln); xfree(ln); wb_add(&b, L"\r\n");
+                q += e ? e - q + 1 : len;
+            }
         }
         ok = write_utf8(path, b.s, err, errcap);
         wb_free(&b);
@@ -315,6 +342,21 @@ bool report_crash(const CrashReport *r, const wchar_t *path, bool pdf, wchar_t *
     pdf_heading(p, L"Assumption", 13);
     pdf_para(p, L, r->summary, 10, PDF_REGULAR, Ink);
     if (r->notes && r->notes[0]) { pdf_space(p, 4); pdf_para(p, L, r->notes, 8.5, PDF_REGULAR, Dim); }
+    if (r->nsus)
+    {
+        pdf_heading(p, L"Suspects", 13);
+        pdf_para(p, L, L"The modules named as the cause, ranked by how many crashes they are in and how sure the finding is.", 8.5, PDF_REGULAR, Dim);
+        pdf_space(p, 4);
+        double xs[6] = { L, L + 22, L + 200, L + 360, L + 420, R };
+        const wchar_t *hd[5] = { L"#", L"Module", L"Company", L"Crashes", L"Confidence" };
+        pdf_row(p, xs, 5, hd, 8.5, PDF_BOLD, Band);
+        for (int i = 0; i < r->nsus; i++)
+        {
+            wchar_t k[16], n[16]; swprintf(k, 16, L"%d", i + 1); swprintf(n, 16, L"%d", r->sus[i].crashes);
+            const wchar_t *cells[5] = { k, r->sus[i].module, r->sus[i].company[0] ? r->sus[i].company : L"(unknown)", n, crash_confidence(r->sus[i].confidence) };
+            pdf_row(p, xs, 5, cells, 8.5, PDF_REGULAR, (COLORREF)-1);
+        }
+    }
     if (r->n)
     {
         pdf_heading(p, L"Findings", 13);
@@ -339,7 +381,8 @@ bool report_crash(const CrashReport *r, const wchar_t *path, bool pdf, wchar_t *
             wchar_t a[32], z[32]; evt_format_time(x->first, a, 32); evt_format_time(x->last, z, 32);
             if (x->count > 1) swprintf(t, 1000, L"%d times, %ls to %ls", x->count, a, z); else swprintf(t, 1000, L"Once, %ls", a);
             pdf_para(p, L, t, 9, PDF_REGULAR, Dim);
-            if (x->kind == CF_BSOD && (x->p[0] || x->p[1] || x->p[2] || x->p[3]))
+            if (x->params[0]) { pdf_para(p, L, L"Parameters:", 8.5, PDF_BOLD, Dim); pdf_para(p, L + 8, x->params, 8, PDF_MONO, Dim); }
+            else if (x->kind == CF_BSOD && (x->p[0] || x->p[1] || x->p[2] || x->p[3]))
             {
                 swprintf(t, 1000, L"Parameters: 0x%llX, 0x%llX, 0x%llX, 0x%llX", (unsigned long long)x->p[0], (unsigned long long)x->p[1], (unsigned long long)x->p[2], (unsigned long long)x->p[3]);
                 pdf_para(p, L, t, 8.5, PDF_MONO, Dim);
@@ -357,7 +400,23 @@ bool report_crash(const CrashReport *r, const wchar_t *path, bool pdf, wchar_t *
             pdf_para(p, L + 8, t, 9.5, PDF_REGULAR, Ink);
             swprintf(t, 1000, L"Seen in: %ls", x->evidence);
             pdf_para(p, L, t, 8.5, PDF_REGULAR, Dim);
+            const wchar_t *blocks[2] = { x->stack, x->drivers }, *names[2] = { L"Stack (top 12 frames):", L"Drivers in the dump not made by Microsoft:" };
+            for (int k = 0; k < 2; k++)
+            {
+                if (!blocks[k]) continue;
+                wchar_t *cut = wdup(blocks[k]); int lines = 0;      // the first lines only
+                for (wchar_t *q = cut; *q; q++) if (*q == '\n' && ++lines == (k ? 20 : 12)) { q[1] = 0; break; }
+                pdf_space(p, 3);
+                pdf_para(p, L, names[k], 8.5, PDF_BOLD, Dim);
+                pdf_para(p, L + 8, cut, 7, PDF_MONO, Dim);
+                xfree(cut);
+            }
         }
+    }
+    if (r->config)
+    {
+        pdf_heading(p, L"Crash dump settings", 13);
+        pdf_para(p, L, r->config, 9, PDF_REGULAR, Ink);
     }
     pdf_space(p, 12);
     pdf_para(p, L, L"This is an assumption drawn from the event logs, Windows Error Reporting and the crash dumps, not a certainty: check it before acting on it. "

@@ -226,14 +226,23 @@ typedef struct {
     wchar_t meaning[400], cause[700], evidence[300];
     int addr_hit, dumps, power_button; bool codes_differ, fatal;
     CrashModule mods[8]; int nmods;         // a program's crashes: the modules and codes
+    wchar_t params[600];                    // a stop error's parameters explained ("" if not known)
+    wchar_t *stack, *drivers, *occ; int nocc;   // from a dump: the stack, drivers not made by Microsoft; the occurrences (heap)
 } CrashFinding;
+typedef struct { wchar_t module[96], company[96], desc[128]; int crashes, confidence; bool system; } CrashSuspect;
 typedef struct {
     CrashFinding *f; int n;                 // the most serious first
     wchar_t *summary, *notes;               // the assumption; what could not be read
     wchar_t scope[200], dump_setting[80];
-    int64_t since; int dumps_found;
+    int64_t since; int dumps_found; bool symbols;
+    wchar_t *config;                        // the crash dump settings and advice
+    CrashSuspect *sus; int nsus;            // the modules named, ranked
 } CrashReport;
-CrashReport *crash_analyze(Store *s, SRWLOCK *lock, const wchar_t *only_dump);   // only_dump: that dump alone (s may be NULL)
+enum { CRASH_FOLDER = 1, CRASH_SYMBOLS = 2 };
+// path NULL: this computer (the index, WER reports, the dump folders); a dump; or a folder (CRASH_FOLDER). s may be NULL with a path.
+CrashReport *crash_analyze(Store *s, SRWLOCK *lock, const wchar_t *path, int flags);
+bool crash_symbols_available(void);         // Debugging Tools for Windows is installed (function names on the stacks)
+void crash_finding_extra(const CrashFinding *x, WBuf *b);
 wchar_t *crash_text(const CrashReport *r);
 const wchar_t *crash_confidence(int c);
 const wchar_t *crash_kind_name(int kind);

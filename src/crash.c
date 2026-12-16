@@ -76,6 +76,48 @@ static const BugCheck BugChecks[] = {
     { 0xDEADDEAD, L"MANUALLY_INITIATED_CRASH1", L"Someone made the computer stop on purpose.", L"Not a fault.", 0, BC_MANUAL },
 };
 
+// What the four parameters of common stop codes mean (Microsoft's Bug Check Code Reference, summarized).
+typedef struct Exc { uint32_t code; const wchar_t *name, *meaning; } Exc;
+static const Exc *exception(uint32_t code);
+typedef struct { uint32_t code; const wchar_t *p[4]; } BugCheckParams;
+static const BugCheckParams Params[] = {
+    { 0x0A, { L"memory referenced", L"IRQL at the time", L"0 read, 1 write, 8 execute", L"address of the instruction" } },
+    { 0xD1, { L"memory referenced", L"IRQL at the time", L"0 read, 1 write, 2 execute, 8 execute", L"address of the instruction (in the driver)" } },
+    { 0x1E, { L"exception code", L"address of the exception", L"exception parameter 0", L"exception parameter 1" } },
+    { 0x3B, { L"exception code", L"address of the instruction", L"address of the context record", L"0" } },
+    { 0x7E, { L"exception code", L"address of the exception", L"exception record", L"context record" } },
+    { 0x8E, { L"exception code", L"address of the exception", L"trap frame", L"reserved" } },
+    { 0x50, { L"memory referenced", L"type of access (0 read, 1 write, 2 execute)", L"address of the instruction", L"reserved" } },
+    { 0x1A, { L"subtype of memory management error", L"", L"", L"" } },
+    { 0x9F, { L"subtype (3: a device object held a power request too long, 4: a power transition timed out)", L"device object (or time-out)", L"", L"the IRP that was held" } },
+    { 0xEF, { L"the process object that died", L"0: a process, 1: a thread", L"", L"" } },
+    { 0x116, { L"video context", L"address of the function that failed (in the graphics driver)", L"error code", L"reason" } },
+    { 0x124, { L"error source (0: machine check, 1: corrected machine check, 3: NMI, 4: PCI Express, 6: generic)", L"address of the WHEA error record", L"", L"" } },
+    { 0x133, { L"0: one DPC ran too long, 1: DPCs ran too long together", L"time count", L"time allotted", L"" } },
+    { 0x139, { L"type of corruption (3: a list entry was damaged)", L"trap frame", L"exception record", L"reserved" } },
+    { 0x7A, { L"lock type or page table entry", L"error status", L"", L"address in the paging file" } },
+    { 0xC2, { L"type of the bad pool request", L"", L"", L"" } },
+};
+
+// The parameters explained, one per line ("" when the code is not in the table).
+static void explain_params(uint32_t code, const uint64_t p[4], wchar_t *out, int cap)
+{
+    out[0] = 0;
+    for (size_t i = 0; i < sizeof(Params) / sizeof(*Params); i++)
+    {
+        if (Params[i].code != code) continue;
+        for (int k = 0; k < 4; k++)
+        {
+            size_t len = wcslen(out);
+            if (!Params[i].p[k][0]) { swprintf(out + len, cap - len, L"%d: 0x%llX\r\n", k + 1, (unsigned long long)p[k]); continue; }
+            const Exc *e = NULL;
+            if (!wcsncmp(Params[i].p[k], L"exception code", 14)) e = exception((uint32_t)p[k]);
+            swprintf(out + len, cap - len, L"%d: 0x%llX  %ls%ls%ls%ls\r\n", k + 1, (unsigned long long)p[k], Params[i].p[k], e ? L" (" : L"", e ? e->name : L"", e ? L")" : L"");
+        }
+        return;
+    }
+}
+
 const wchar_t *crash_bugcheck_name(uint32_t code)
 {
     for (size_t i = 0; i < sizeof(BugChecks) / sizeof(*BugChecks); i++) if (BugChecks[i].code == code) return BugChecks[i].name;
@@ -88,7 +130,6 @@ static const BugCheck *bugcheck(uint32_t code)
     return NULL;
 }
 
-typedef struct { uint32_t code; const wchar_t *name, *meaning; } Exc;
 static const Exc Exceptions[] = {
     { 0xC0000005, L"access violation", L"the program read or wrote memory that is not its own" },
     { 0xC0000006, L"in-page error", L"a page of the program could not be read (disk or network drive)" },
@@ -138,6 +179,8 @@ typedef struct {
     wchar_t source[96];       // where it was seen
     bool power_button, merged, from_dump;
     int addr_hit;             // the culprit came from a parameter that is an address (1) or the stack (0)
+    wchar_t dump[80];         // the dump's file name
+    wchar_t *stack, *drivers; // from the dump: the stack, the drivers not made by Microsoft (heap; moved to the finding)
 } Incident;
 
 typedef struct { Incident *v; int n, cap; } Incidents;
@@ -435,22 +478,52 @@ typedef HRESULT (STDAPICALLTYPE *DebugCreateFn)(REFIID, PVOID *);
 
 typedef struct { IDebugClient4 *client; IDebugControl4 *control; IDebugSymbols3 *symbols; } Engine;
 
-static bool engine_open(Engine *g, const wchar_t *path, wchar_t *err, int errcap)
+// Debugging Tools for Windows (part of the Windows SDK): its engine can fetch symbols (symsrv.dll); Windows' own cannot.
+static bool kit_dir(wchar_t *dir, int cap)
+{
+    wchar_t pf[MAX_PATH];
+    if (!GetEnvironmentVariableW(L"ProgramFiles(x86)", pf, MAX_PATH)) return false;
+    swprintf(dir, cap, L"%ls\\Windows Kits\\10\\Debuggers\\x64", pf);
+    wchar_t a[MAX_PATH], b[MAX_PATH];
+    swprintf(a, MAX_PATH, L"%ls\\dbgeng.dll", dir); swprintf(b, MAX_PATH, L"%ls\\symsrv.dll", dir);
+    return GetFileAttributesW(a) != INVALID_FILE_ATTRIBUTES && GetFileAttributesW(b) != INVALID_FILE_ATTRIBUTES;
+}
+
+bool crash_symbols_available(void) { wchar_t d[MAX_PATH]; return kit_dir(d, MAX_PATH); }
+
+static bool engine_open(Engine *g, const wchar_t *path, bool symbols, wchar_t *err, int errcap)
 {
     memset(g, 0, sizeof(*g));
-    static DebugCreateFn create;
-    if (!create)
+    static DebugCreateFn create_sys, create_kit;
+    wchar_t kit[MAX_PATH];
+    if (symbols && !kit_dir(kit, MAX_PATH)) symbols = false;
+    DebugCreateFn *slot = symbols ? &create_kit : &create_sys;
+    if (!*slot)
     {
-        HMODULE m = LoadLibraryExW(L"dbgeng.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        if (m) create = (DebugCreateFn)(void *)GetProcAddress(m, "DebugCreate");
-        if (!create) { swprintf(err, errcap, L"Windows' debugger engine (dbgeng.dll) could not be loaded."); return false; }
+        HMODULE m;
+        if (symbols)
+        {
+            wchar_t f[MAX_PATH]; swprintf(f, MAX_PATH, L"%ls\\dbgeng.dll", kit);
+            m = LoadLibraryExW(f, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);   // its dbghelp and symsrv beside it
+        }
+        else m = LoadLibraryExW(L"dbgeng.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (m) *slot = (DebugCreateFn)(void *)GetProcAddress(m, "DebugCreate");
+        if (!*slot) { swprintf(err, errcap, L"The debugger engine (dbgeng.dll) could not be loaded."); return false; }
     }
+    DebugCreateFn create = *slot;
     if (FAILED(create(&IID_IDebugClient4, (void **)&g->client))) { swprintf(err, errcap, L"The debugger engine did not start."); return false; }
     g->client->lpVtbl->QueryInterface(g->client, &IID_IDebugControl4, (void **)&g->control);
     g->client->lpVtbl->QueryInterface(g->client, &IID_IDebugSymbols3, (void **)&g->symbols);
     if (!g->control || !g->symbols) { swprintf(err, errcap, L"The debugger engine is too old."); return false; }
-    // no symbols, and so no symbol server: nothing leaves the computer. The images (for unwinding) from Windows' folders.
-    g->symbols->lpVtbl->SetSymbolPathWide(g->symbols, L"");
+    // no symbols, and so no symbol server, unless asked: then Microsoft's public symbol server (the module names and
+    // their ids are sent to it), cached in the data folder. The images (for unwinding) from Windows' folders.
+    if (symbols)
+    {
+        wchar_t sp[2 * MAX_PATH];
+        swprintf(sp, 2 * MAX_PATH, L"srv*%ls\\symbols*https://msdl.microsoft.com/download/symbols", data_dir());
+        g->symbols->lpVtbl->SetSymbolPathWide(g->symbols, sp);
+    }
+    else g->symbols->lpVtbl->SetSymbolPathWide(g->symbols, L"");
     wchar_t sys[MAX_PATH], img[3 * MAX_PATH];
     GetSystemDirectoryW(sys, MAX_PATH);
     swprintf(img, 3 * MAX_PATH, L"%ls\\drivers;%ls", sys, sys);
@@ -483,6 +556,69 @@ static bool module_at(Engine *g, uint64_t addr, wchar_t *name, int cap, wchar_t 
     return name[0] != 0;
 }
 
+static void append(wchar_t **s, const wchar_t *line)
+{
+    size_t a = *s ? wcslen(*s) : 0, b = wcslen(line);
+    *s = xrealloc(*s, (a + b + 3) * sizeof(wchar_t));
+    wmemcpy(*s + a, line, b); (*s)[a + b] = '\r'; (*s)[a + b + 1] = '\n'; (*s)[a + b + 2] = 0;
+}
+
+// The stack as text: "module!function+0x12" with symbols, "module+0x1234" without.
+static wchar_t *stack_text(Engine *g, DEBUG_STACK_FRAME *f, ULONG n)
+{
+    wchar_t *t = NULL;
+    for (ULONG i = 0; i < n && i < 40; i++)
+    {
+        wchar_t name[300] = L"", line[400]; ULONG64 disp = 0;
+        // without symbols the name is the nearest exported function: past a few KB it says nothing, so the module and offset
+        if (SUCCEEDED(g->symbols->lpVtbl->GetNameByOffsetWide(g->symbols, f[i].InstructionOffset, name, 300, NULL, &disp)) && name[0] && disp < 0x2000)
+            swprintf(line, 400, L"%2lu  %ls+0x%llx", i, name, (unsigned long long)disp);
+        else
+        {
+            ULONG idx; ULONG64 base; wchar_t m[96] = L"?";
+            if (SUCCEEDED(g->symbols->lpVtbl->GetModuleByOffset(g->symbols, f[i].InstructionOffset, 0, &idx, &base)))
+            { g->symbols->lpVtbl->GetModuleNameStringWide(g->symbols, DEBUG_MODNAME_MODULE, idx, 0, m, 96, NULL); }
+            else base = 0;
+            swprintf(line, 400, L"%2lu  %ls+0x%llx", i, m, (unsigned long long)(f[i].InstructionOffset - base));
+        }
+        append(&t, line);
+    }
+    return t;
+}
+
+static void file_company(const wchar_t *name, const wchar_t *path, wchar_t *company, int ccap, wchar_t *desc, int dcap, wchar_t *ver, int vcap);
+static bool microsoft(const wchar_t *company);
+
+// The drivers of a kernel dump not made by Microsoft: name, maker, version, build date.
+static wchar_t *driver_text(Engine *g)
+{
+    ULONG n = 0, un = 0;
+    if (FAILED(g->symbols->lpVtbl->GetNumberModules(g->symbols, &n, &un))) return NULL;
+    wchar_t *t = NULL; int shown = 0;
+    for (ULONG i = 0; i < n && shown < 80; i++)
+    {
+        wchar_t img[MAX_PATH] = L"";
+        g->symbols->lpVtbl->GetModuleNameStringWide(g->symbols, DEBUG_MODNAME_IMAGE, i, 0, img, MAX_PATH, NULL);
+        if (!img[0]) continue;
+        const wchar_t *name = file_part(img);
+        if (core_module(name)) continue;
+        wchar_t co[96], de[128], ve[48];
+        file_company(name, img, co, 96, de, 128, ve, 48);
+        if (co[0] && microsoft(co)) continue;
+        DEBUG_MODULE_PARAMETERS mp; ULONG64 base; wchar_t date[32] = L"";
+        if (SUCCEEDED(g->symbols->lpVtbl->GetModuleByIndex(g->symbols, i, &base)) && SUCCEEDED(g->symbols->lpVtbl->GetModuleParameters(g->symbols, 1, &base, 0, &mp)) && mp.TimeDateStamp)
+        {
+            int64_t ft = unix_to_filetime((int64_t)mp.TimeDateStamp);
+            evt_format_time(ft, date, 32); date[10] = 0;
+        }
+        wchar_t line[400];
+        swprintf(line, 400, L"%-28ls %-30ls %-16ls %ls%ls%ls", name, co[0] ? co : L"(maker unknown)", ve, date[0] ? L"built " : L"", date, de[0] ? L"" : L"");
+        append(&t, line);
+        shown++;
+    }
+    return t;
+}
+
 // The first module on the stack that is not one of Windows' core ones (or the first one when they all are).
 static void stack_culprit(Engine *g, DEBUG_STACK_FRAME *f, ULONG n, Incident *in)
 {
@@ -497,7 +633,7 @@ static void stack_culprit(Engine *g, DEBUG_STACK_FRAME *f, ULONG n, Incident *in
     if (!in->module[0]) { copy(in->module, 96, first, -1); copy(in->module_path, MAX_PATH, first_path, -1); }
 }
 
-static void analyze_dump(const wchar_t *path, Incidents *l, wchar_t *notes, int ncap)
+static void analyze_dump(const wchar_t *path, Incidents *l, wchar_t *notes, int ncap, bool symbols)
 {
     uint8_t h[0x2000]; DWORD r = 0;
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
@@ -511,6 +647,7 @@ static void analyze_dump(const wchar_t *path, Incidents *l, wchar_t *notes, int 
     int64_t ft = (int64_t)wt.dwHighDateTime << 32 | wt.dwLowDateTime;
     Incident *in = add_incident(l, d.kernel ? IN_BSOD : IN_APP, d.time ? d.time : ft, label);
     in->from_dump = true;
+    copy(in->dump, 80, file_part(path), -1);
     if (d.kernel)
     {
         in->code = d.code; memcpy(in->p, d.p, sizeof(d.p)); in->has_p = true;
@@ -518,7 +655,7 @@ static void analyze_dump(const wchar_t *path, Incidents *l, wchar_t *notes, int 
     }
     Engine g; wchar_t err[200];
     int idx = (int)(in - l->v);
-    if (!engine_open(&g, path, err, 200))
+    if (!engine_open(&g, path, symbols, err, 200))
     {
         size_t len = wcslen(notes);
         swprintf(notes + len, ncap - len, L"%ls: %ls\n", file_part(path), err);
@@ -541,7 +678,12 @@ static void analyze_dump(const wchar_t *path, Incidents *l, wchar_t *notes, int 
             wchar_t m[96], path2[MAX_PATH];
             if (module_at(&g, in->p[i], m, 96, path2, MAX_PATH) && !core_module(m)) { copy(in->module, 96, m, -1); copy(in->module_path, MAX_PATH, path2, -1); in->addr_hit = 1; }
         }
-        if (!in->addr_hit && SUCCEEDED(g.control->lpVtbl->GetStackTrace(g.control, 0, 0, 0, frames, 64, &nf))) stack_culprit(&g, frames, nf, in);
+        if (SUCCEEDED(g.control->lpVtbl->GetStackTrace(g.control, 0, 0, 0, frames, 64, &nf)))
+        {
+            if (!in->addr_hit) stack_culprit(&g, frames, nf, in);
+            in->stack = stack_text(&g, frames, nf);
+        }
+        in->drivers = driver_text(&g);
     }
     else
     {
@@ -576,7 +718,9 @@ static void analyze_dump(const wchar_t *path, Incidents *l, wchar_t *notes, int 
         else
         {
             module_at(&g, ex.ExceptionRecord.ExceptionAddress, in->module, 96, in->module_path, MAX_PATH);
-            if (core_module(in->module) && stored && SUCCEEDED(g.control->lpVtbl->GetContextStackTrace(g.control, ctx, used, frames, 64, NULL, 0, 0, &nf)))
+            bool got = stored && SUCCEEDED(g.control->lpVtbl->GetContextStackTrace(g.control, ctx, used, frames, 64, NULL, 0, 0, &nf));
+            if (got) in->stack = stack_text(&g, frames, nf);
+            if (core_module(in->module) && got)
             {
                 wchar_t fault[96]; copy(fault, 96, in->module, -1);
                 in->module[0] = 0; stack_culprit(&g, frames, nf, in);
@@ -588,7 +732,7 @@ static void analyze_dump(const wchar_t *path, Incidents *l, wchar_t *notes, int 
     engine_close(&g);
 }
 
-static void dumps_in(const wchar_t *folder, const wchar_t *pattern, bool recurse, Incidents *l, int *found, wchar_t *notes, int ncap, bool *denied)
+static void dumps_in(const wchar_t *folder, const wchar_t *pattern, bool recurse, Incidents *l, int *found, wchar_t *notes, int ncap, bool *denied, bool symbols)
 {
     wchar_t pat[MAX_PATH]; swprintf(pat, MAX_PATH, L"%ls\\%ls", folder, pattern);
     WIN32_FIND_DATAW fd;
@@ -601,7 +745,7 @@ static void dumps_in(const wchar_t *folder, const wchar_t *pattern, bool recurse
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
             wchar_t f[MAX_PATH]; swprintf(f, MAX_PATH, L"%ls\\%ls", folder, fd.cFileName);
             (*found)++;
-            analyze_dump(f, l, notes, ncap);
+            analyze_dump(f, l, notes, ncap, symbols);
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
@@ -613,7 +757,7 @@ static void dumps_in(const wchar_t *folder, const wchar_t *pattern, bool recurse
     {
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.') continue;
         wchar_t sub[MAX_PATH]; swprintf(sub, MAX_PATH, L"%ls\\%ls", folder, fd.cFileName);
-        dumps_in(sub, pattern, true, l, found, notes, ncap, denied);
+        dumps_in(sub, pattern, true, l, found, notes, ncap, denied, symbols);
     } while (FindNextFileW(h, &fd));
     FindClose(h);
 }
@@ -693,6 +837,9 @@ static void merge_bsods(Incidents *l)
             if (drop->time < keep->time && !keep->from_dump) keep->time = drop->time;
             if (!keep->module[0] && drop->module[0]) { copy(keep->module, 96, drop->module, -1); copy(keep->module_path, MAX_PATH, drop->module_path, -1); keep->addr_hit = drop->addr_hit; }
             if (!keep->detail[0]) copy(keep->detail, 160, drop->detail, -1);
+            if (!keep->stack) { keep->stack = drop->stack; drop->stack = NULL; }
+            if (!keep->drivers) { keep->drivers = drop->drivers; drop->drivers = NULL; }
+            if (!keep->dump[0]) copy(keep->dump, 80, drop->dump, -1);
             if (!wcsstr(keep->source, drop->source) && wcslen(keep->source) + wcslen(drop->source) + 3 < 96) { wcscat_s(keep->source, 96, L", "); wcscat_s(keep->source, 96, drop->source); }
             drop->merged = true;
             if (drop == a) break;
@@ -738,6 +885,8 @@ static void merge_bsods(Incidents *l)
             if (d->module[0] && !core_module(d->module)) { copy(e->module, 96, d->module, -1); copy(e->module_path, MAX_PATH, d->module_path, -1); }
             if (d->detail[0]) copy(e->detail, 160, d->detail, -1);
             e->from_dump = true;
+            e->stack = d->stack; d->stack = NULL;
+            copy(e->dump, 80, d->dump, -1);
             d->merged = true;
             break;
         }
@@ -871,6 +1020,14 @@ static void build_findings(Incidents *l, Findings *out, int *n_hw_fatal, int *n_
         default: continue;
         }
         seen(x, in);
+        if (!x->stack && in->stack) { x->stack = in->stack; in->stack = NULL; }
+        if (!x->drivers && in->drivers) { x->drivers = in->drivers; in->drivers = NULL; }
+        if (x->nocc < 200)
+        {
+            wchar_t when[32], line[300]; evt_format_time(in->time, when, 32);
+            swprintf(line, 300, L"%ls  %ls%ls%ls", when, in->source, in->dump[0] && !wcsstr(in->source, in->dump) ? L", dump " : L"", in->dump[0] && !wcsstr(in->source, in->dump) ? in->dump : L"");
+            append(&x->occ, line); x->nocc++;
+        }
     }
 }
 
@@ -885,6 +1042,7 @@ static void explain(CrashFinding *x, int n_bsod_groups, int hw_fatal, int hw_cor
     {
         const BugCheck *b = bugcheck(x->code);
         swprintf(x->title, 160, L"Stop error 0x%08X %ls", x->code, b ? b->name : L"");
+        explain_params(x->code, x->p, x->params, 600);
         swprintf(m, MC, L"%ls", b ? b->meaning : L"A stop error (blue screen) whose code is not in the table: look it up in Microsoft's Bug Check Code Reference.");
         bool third = x->module[0] && !core_module(x->module) && x->company[0] && !microsoft(x->company);
         bool unknown_maker = x->module[0] && !core_module(x->module) && !x->company[0];
@@ -1047,17 +1205,91 @@ static void crash_dump_setting(wchar_t *out, int cap)
     swprintf(out, cap, L"%ls", k);
 }
 
-CrashReport *crash_analyze(Store *s, SRWLOCK *lock, const wchar_t *only_dump)
+// How Windows is set to write crash dumps (CrashControl, documented by Microsoft), and what to change.
+static wchar_t *dump_config(void)
+{
+    wchar_t *t = NULL, line[600];
+    HKEY k;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\CrashControl", 0, KEY_READ, &k)) return wdup(L"The crash dump settings could not be read.\r\n");
+    DWORD type = 0, size = sizeof(type), keep = 0, overwrite = 1, reboot = 1;
+    RegQueryValueExW(k, L"CrashDumpEnabled", NULL, NULL, (BYTE *)&type, &size);
+    size = sizeof(keep); RegQueryValueExW(k, L"AlwaysKeepMemoryDump", NULL, NULL, (BYTE *)&keep, &size);
+    size = sizeof(overwrite); RegQueryValueExW(k, L"Overwrite", NULL, NULL, (BYTE *)&overwrite, &size);
+    size = sizeof(reboot); RegQueryValueExW(k, L"AutoReboot", NULL, NULL, (BYTE *)&reboot, &size);
+    wchar_t raw[MAX_PATH] = L"", file[MAX_PATH] = L"", mini[MAX_PATH] = L"";
+    size = sizeof(raw); if (!RegQueryValueExW(k, L"DumpFile", NULL, NULL, (BYTE *)raw, &size)) ExpandEnvironmentStringsW(raw, file, MAX_PATH);
+    size = sizeof(raw); raw[0] = 0; if (!RegQueryValueExW(k, L"MinidumpDir", NULL, NULL, (BYTE *)raw, &size)) ExpandEnvironmentStringsW(raw, mini, MAX_PATH);
+    RegCloseKey(k);
+    const wchar_t *kind = type == 0 ? L"none" : type == 1 ? L"complete memory dump" : type == 2 ? L"kernel memory dump" : type == 3 ? L"small memory dump (256 KB)" : type == 7 ? L"automatic memory dump" : L"other";
+    swprintf(line, 600, L"Windows writes: %ls.", kind); append(&t, line);
+    if (type == 3) { swprintf(line, 600, L"Small dumps go to %ls (one per crash, kept).", mini); append(&t, line); }
+    else if (type) { swprintf(line, 600, L"The dump goes to %ls%ls; small dumps, when written, to %ls.", file, overwrite ? L" (each crash overwrites the last)" : L"", mini); append(&t, line); }
+    if (reboot) append(&t, L"After a stop error Windows restarts by itself.");
+    if (type == 0) append(&t, L"Advice: with no dump the driver at fault can never be named. Choose Small memory dump (System Properties › Advanced › Startup and Recovery › Settings).");
+    else if (type != 3)
+    {
+        if (!keep) append(&t, L"Note: when the disk is low on space Windows may delete this dump (AlwaysKeepMemoryDump is not set), and Disk Cleanup or Storage Sense may remove it.");
+        append(&t, L"Advice: Small memory dump keeps a 256 KB dump of every crash, enough to name the driver; System Properties › Advanced › Startup and Recovery › Settings.");
+    }
+    wchar_t pf[600] = L""; size = sizeof(pf);
+    if (!RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management", L"PagingFiles", RRF_RT_REG_MULTI_SZ, NULL, pf, &size))
+    {
+        if (!pf[0]) append(&t, L"Warning: there is no paging file; Windows needs one on the system disk to write a crash dump.");
+        else { swprintf(line, 600, L"Paging file: %ls%ls", pf, pf[0] == '?' ? L" (managed by Windows)" : L""); append(&t, line); }
+    }
+    return t;
+}
+
+static int by_weight(const void *a, const void *b)
+{
+    const CrashSuspect *x = a, *y = b;
+    int wx = x->crashes * (1 + x->confidence), wy = y->crashes * (1 + y->confidence);
+    return wy - wx;
+}
+
+// The modules named by the findings, ranked: how many crashes, how sure.
+static void rank_suspects(CrashReport *r)
+{
+    r->sus = xcalloc((size_t)(r->n ? r->n : 1), sizeof(CrashSuspect));
+    for (int i = 0; i < r->n; i++)
+    {
+        const CrashFinding *x = &r->f[i];
+        if (!x->module[0] || core_module(x->module) || (x->kind != CF_BSOD && x->kind != CF_GPU && x->kind != CF_APP)) continue;
+        if (x->kind == CF_APP && x->confidence == 0) continue;   // only where the module is a lead
+        int k;
+        for (k = 0; k < r->nsus; k++) if (is(r->sus[k].module, x->module)) break;
+        if (k == r->nsus) { CrashSuspect *s = &r->sus[r->nsus++]; copy(s->module, 96, x->module, -1); copy(s->company, 96, x->company, -1); copy(s->desc, 128, x->desc, -1); }
+        CrashSuspect *s = &r->sus[k];
+        s->crashes += x->count;
+        if (x->confidence > s->confidence) s->confidence = x->confidence;
+        s->system |= x->kind != CF_APP;
+    }
+    qsort(r->sus, (size_t)r->nsus, sizeof(CrashSuspect), by_weight);
+}
+
+CrashReport *crash_analyze(Store *s, SRWLOCK *lock, const wchar_t *path, int flags)
 {
     CrashReport *r = xcalloc(1, sizeof(CrashReport));
     Incidents l = { 0 };
     wchar_t notes[2000] = L"";
-    if (only_dump)
+    bool symbols = (flags & CRASH_SYMBOLS) != 0;
+    r->symbols = symbols && crash_symbols_available();
+    if (symbols && !r->symbols) swprintf(notes, 2000, L"Function names need Debugging Tools for Windows (in the Windows SDK); without them the stack shows modules and offsets.\n");
+    if (path && (flags & CRASH_FOLDER))
+    {
+        bool denied = false;
+        dumps_in(path, L"*.dmp", true, &l, &r->dumps_found, notes, 2000, &denied, r->symbols);
+        dumps_in(path, L"*.mdmp", true, &l, &r->dumps_found, notes, 2000, &denied, r->symbols);
+        if (!r->dumps_found) swprintf(notes + wcslen(notes), 2000 - wcslen(notes), L"No dump (.dmp, .mdmp) was found in %ls.\n", file_part(path));
+        if (denied) swprintf(notes + wcslen(notes), 2000 - wcslen(notes), L"Some folders need administrator rights to be read.\n");
+        swprintf(r->scope, 200, L"The dumps in the folder %ls.", file_part(path));
+    }
+    else if (path)
     {
         r->dumps_found = 1;
-        analyze_dump(only_dump, &l, notes, 2000);
-        if (!l.n) swprintf(notes + wcslen(notes), 2000 - wcslen(notes), L"%ls is not a crash dump this program can read.\n", file_part(only_dump));
-        swprintf(r->scope, 200, L"The dump %ls.", file_part(only_dump));
+        analyze_dump(path, &l, notes, 2000, r->symbols);
+        if (!l.n) swprintf(notes + wcslen(notes), 2000 - wcslen(notes), L"%ls is not a crash dump this program can read.\n", file_part(path));
+        swprintf(r->scope, 200, L"The dump %ls.", file_part(path));
     }
     else
     {
@@ -1076,10 +1308,10 @@ CrashReport *crash_analyze(Store *s, SRWLOCK *lock, const wchar_t *only_dump)
         // the dumps: kernel (Minidump, MEMORY.DMP, LiveKernelReports) and user (CrashDumps)
         wchar_t win[MAX_PATH]; GetWindowsDirectoryW(win, MAX_PATH);
         bool denied = false;
-        swprintf(f, MAX_PATH, L"%ls\\Minidump", win); dumps_in(f, L"*.dmp", false, &l, &r->dumps_found, notes, 2000, &denied);
-        dumps_in(win, L"MEMORY.DMP", false, &l, &r->dumps_found, notes, 2000, &denied);
-        swprintf(f, MAX_PATH, L"%ls\\LiveKernelReports", win); dumps_in(f, L"*.dmp", true, &l, &r->dumps_found, notes, 2000, &denied);
-        if (la[0]) { swprintf(f, MAX_PATH, L"%ls\\CrashDumps", la); dumps_in(f, L"*.dmp", false, &l, &r->dumps_found, notes, 2000, &denied); }
+        swprintf(f, MAX_PATH, L"%ls\\Minidump", win); dumps_in(f, L"*.dmp", false, &l, &r->dumps_found, notes, 2000, &denied, r->symbols);
+        dumps_in(win, L"MEMORY.DMP", false, &l, &r->dumps_found, notes, 2000, &denied, r->symbols);
+        swprintf(f, MAX_PATH, L"%ls\\LiveKernelReports", win); dumps_in(f, L"*.dmp", true, &l, &r->dumps_found, notes, 2000, &denied, r->symbols);
+        if (la[0]) { swprintf(f, MAX_PATH, L"%ls\\CrashDumps", la); dumps_in(f, L"*.dmp", false, &l, &r->dumps_found, notes, 2000, &denied, r->symbols); }
         if (denied) swprintf(notes + wcslen(notes), 2000 - wcslen(notes), L"Some dump folders need administrator rights (File › Restart as administrator) to be read.\n");
         wchar_t set[80]; crash_dump_setting(set, 80);
         if (set[0]) swprintf(r->dump_setting, 80, L"%ls", set);
@@ -1098,6 +1330,9 @@ CrashReport *crash_analyze(Store *s, SRWLOCK *lock, const wchar_t *only_dump)
     qsort(f.v, (size_t)f.n, sizeof(CrashFinding), by_severity);
     r->f = f.v; r->n = f.n;
     r->notes = wdup(notes);
+    if (!path) r->config = dump_config();   // this computer's settings say nothing about dumps from elsewhere
+    rank_suspects(r);
+    for (int i = 0; i < l.n; i++) { xfree(l.v[i].stack); xfree(l.v[i].drivers); }
     // the summary: the most serious findings first
     WBuf b; wb_init(&b);
     int nb = 0, ns = 0, na = 0, ng = 0;
@@ -1112,9 +1347,17 @@ CrashReport *crash_analyze(Store *s, SRWLOCK *lock, const wchar_t *only_dump)
     if (!f.n) wb_add(&b, L"No crash was found: no stop error, unexpected shutdown, hardware error or program crash.");
     else
     {
-        swprintf(t, 1200, L"%d stop error(s) (blue screens), %d unexpected shutdown(s) without a stop code, %d graphics driver recover%ls and %d program crash(es) were found.",
-                 nb, ns, ng, ng == 1 ? L"y" : L"ies", na);
-        wb_add(&b, t);
+        // only the kinds found ("1 stop error and 3 program crashes were found.")
+        wchar_t part[4][80]; int np = 0;
+        if (nb) swprintf(part[np++], 80, L"%d stop error%ls (blue screen%ls)", nb, nb == 1 ? L"" : L"s", nb == 1 ? L"" : L"s");
+        if (ns) swprintf(part[np++], 80, L"%d unexpected shutdown%ls without a stop code", ns, ns == 1 ? L"" : L"s");
+        if (ng) swprintf(part[np++], 80, L"%d graphics driver recover%ls", ng, ng == 1 ? L"y" : L"ies");
+        if (na) swprintf(part[np++], 80, L"%d program crash%ls", na, na == 1 ? L"" : L"es");
+        t[0] = 0;
+        for (int k = 0; k < np; k++)
+            swprintf(t + wcslen(t), 1200 - wcslen(t), L"%ls%ls", k == 0 ? L"" : k == np - 1 ? L" and " : L", ", part[k]);
+        if (np) { swprintf(t + wcslen(t), 1200 - wcslen(t), L" %ls found.", nb + ns + ng + na == 1 ? L"was" : L"were"); wb_add(&b, t); }
+        else wb_add(&b, L"No stop error, unexpected shutdown or program crash was found; see the findings.");
         int shown = 0;
         for (int i = 0; i < f.n && shown < 3; i++)
         {
@@ -1134,13 +1377,23 @@ CrashReport *crash_analyze(Store *s, SRWLOCK *lock, const wchar_t *only_dump)
 void crash_free(CrashReport *r)
 {
     if (!r) return;
-    xfree(r->f); xfree(r->summary); xfree(r->notes); xfree(r);
+    for (int i = 0; i < r->n; i++) { xfree(r->f[i].stack); xfree(r->f[i].drivers); xfree(r->f[i].occ); }
+    xfree(r->f); xfree(r->summary); xfree(r->notes); xfree(r->config); xfree(r->sus); xfree(r);
 }
 
 const wchar_t *crash_kind_name(int kind)
 {
     static const wchar_t *const K[] = { L"Stop error", L"Unexpected shutdown", L"Graphics driver", L"Hardware error", L"Disk errors", L"Crash dump", L"Program crash", L"Program hang" };
     return kind >= 0 && kind < 8 ? K[kind] : L"";
+}
+
+// A finding's parameters, stack, drivers and occurrences, as text.
+void crash_finding_extra(const CrashFinding *x, WBuf *b)
+{
+    if (x->params[0]) { wb_add(b, L"\r\nParameters:\r\n"); wb_add(b, x->params); }
+    if (x->stack) { wb_add(b, L"\r\nStack (from the dump, top first):\r\n"); wb_add(b, x->stack); }
+    if (x->drivers) { wb_add(b, L"\r\nDrivers in the dump not made by Microsoft:\r\n"); wb_add(b, x->drivers); }
+    if (x->occ) { wb_add(b, L"\r\nOccurrences:\r\n"); wb_add(b, x->occ); }
 }
 
 // The whole analysis as text (the window, the CLI).
@@ -1153,6 +1406,17 @@ wchar_t *crash_text(const CrashReport *r)
              r->dump_setting[0] ? L" Windows writes: " : L"", r->dump_setting);
     wb_add(&b, t);
     if (r->notes && r->notes[0]) { wb_add(&b, L"\r\n"); wb_add(&b, r->notes); }
+    if (r->nsus)
+    {
+        wb_add(&b, L"\r\nSUSPECTS\r\n");
+        for (int i = 0; i < r->nsus; i++)
+        {
+            swprintf(t, 2000, L"%d. %ls%ls%ls%ls: %d crash(es), %ls confidence\r\n", i + 1, r->sus[i].module, r->sus[i].company[0] ? L" (" : L"", r->sus[i].company, r->sus[i].company[0] ? L")" : L"",
+                     r->sus[i].crashes, crash_confidence(r->sus[i].confidence));
+            wb_add(&b, t);
+        }
+    }
+    if (r->config) { wb_add(&b, L"\r\nCRASH DUMP SETTINGS\r\n"); wb_add(&b, r->config); }
     for (int i = 0; i < r->n; i++)
     {
         const CrashFinding *x = &r->f[i];
@@ -1171,6 +1435,7 @@ wchar_t *crash_text(const CrashReport *r)
         }
         swprintf(t, 2000, L"What it means: %ls\r\nProbable cause (%ls confidence): %ls\r\nSeen in: %ls\r\n", x->meaning, crash_confidence(x->confidence), x->cause, x->evidence);
         wb_add(&b, t);
+        crash_finding_extra(x, &b);
     }
     wb_add(&b, L"\r\nThis is an assumption drawn from the logs and dumps, not a certainty: check it before acting on it.\r\n");
     wchar_t *s = wdup(b.s);

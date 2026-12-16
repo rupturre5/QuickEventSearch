@@ -15,6 +15,7 @@
 #include <uxtheme.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <windowsx.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,13 +29,13 @@
 #define SAVE_EVERY (5 * 60 * 1000)     // live changes are saved at most this often (the file is large)
 #define HOTKEY_ID 1
 
-enum { IDC_SEARCH = 100, IDC_FILTER, IDC_WHEN, IDC_TREE, IDC_TIMELINE, IDC_LIST, IDC_TABS, IDC_DETAIL, IDC_ACTIONS };
+enum { IDC_SEARCH = 100, IDC_FILTER, IDC_WHEN, IDC_TREE, IDC_TIMELINE, IDC_LIST, IDC_TABS, IDC_DETAIL, IDC_ACTIONS, IDC_CSUM, IDC_CLIST, IDC_CDETAIL };
 enum {
     CMD_EXIT = 1000, CMD_REFRESH, CMD_COPY, CMD_COPY_XML, CMD_FIND, CMD_ABOUT, CMD_CASE, CMD_WW, CMD_DIA, CMD_REGEX, CMD_SYNTAX,
     CMD_SETTINGS, CMD_SETTINGS2, CMD_REBUILD, CMD_ADMIN, CMD_ADVANCED, CMD_HISTORY, CMD_BACK, CMD_FORWARD, CMD_ADD_BOOKMARK,
     CMD_ORGANIZE_BOOKMARKS, CMD_ADD_FILTER, CMD_ORGANIZE_FILTERS, CMD_PROPERTIES, CMD_SHOW, CMD_ASC, CMD_DESC,
     CMD_CLEAR_RANGE, CMD_ZOOM_RANGE, CMD_RESET_ZOOM,
-    CMD_FILTER_SOURCE, CMD_FILTER_ID, CMD_AROUND, CMD_LOG_PROPS, CMD_CLEAR_LOG, CMD_SAVE_LOG, CMD_OPEN_SAVED, CMD_EXPORT_CSV, CMD_EXPORT_XML, CMD_REMOVE_SAVED, CMD_GUIDE, CMD_REPORT, CMD_CRASH, CMD_CRASH_DUMP, CMD_TOGGLE_LEFT, CMD_TOGGLE_RIGHT,
+    CMD_FILTER_SOURCE, CMD_FILTER_ID, CMD_AROUND, CMD_LOG_PROPS, CMD_CLEAR_LOG, CMD_SAVE_LOG, CMD_OPEN_SAVED, CMD_EXPORT_CSV, CMD_EXPORT_XML, CMD_REMOVE_SAVED, CMD_GUIDE, CMD_REPORT, CMD_CRASH, CMD_CRASH_DUMP, CMD_TOGGLE_LEFT, CMD_TOGGLE_RIGHT, CMD_CRASH_FOLDER, CMD_CRASH_SYMBOLS, CMD_CRASH_PDF, CMD_CRASH_CSV, CMD_VIEW_EVENTS, CMD_VIEW_CRASH,
     CMD_THEME = 1900, CMD_CHART = 1110, CMD_WHEN = 1120, CMD_COLUMN = 1200, CMD_SORT = 1230, CMD_FILTER = 1300, CMD_BOOKMARK = 1500, CMD_LAST = 1999,
 };
 enum { WM_APP_CHANNELS = WM_APP + 1, WM_APP_INDEX, WM_APP_SHOW, WM_APP_QUIT, WM_APP_RESULTS, WM_APP_TRAY, WM_APP_SAVED, WM_APP_CRASH };
@@ -43,6 +44,10 @@ enum { SPLIT_NONE = -1, SPLIT_LEFT, SPLIT_RIGHT, SPLIT_TIMELINE, SPLIT_DETAIL, S
 
 static HINSTANCE inst;
 static HWND hwnd, hsearch, hfilter, hwhen, htree, htimeline, hlist, htabs, hdetail, hactions;
+static HWND hcsum, hclist, hcdetail;          // the CrashForensics tab: summary, findings, the finding's detail
+static HFONT mono_font;
+static int view_mode;                         // 0 Events, 1 CrashForensics
+static RECT strip_rect;                       // the view strip (Events | CrashForensics)
 static HFONT font, bold_font;
 static int dpi = 96;
 static HANDLE instance_mutex;
@@ -729,6 +734,11 @@ static void apply_theme(void)
     SetWindowTheme(hdetail, dark ? L"DarkMode_Explorer" : NULL, NULL);
     SetWindowTheme(hactions, dark ? L"DarkMode_Explorer" : NULL, NULL);
     ListView_SetBkColor(hlist, edit_bg); ListView_SetTextBkColor(hlist, edit_bg); ListView_SetTextColor(hlist, fg);
+    SetWindowTheme(hclist, ex, NULL);
+    SetWindowTheme(ListView_GetHeader(hclist), dark ? L"DarkMode_ItemsView" : NULL, NULL);
+    SetWindowTheme(hcsum, dark ? L"DarkMode_Explorer" : NULL, NULL);
+    SetWindowTheme(hcdetail, dark ? L"DarkMode_Explorer" : NULL, NULL);
+    ListView_SetBkColor(hclist, edit_bg); ListView_SetTextBkColor(hclist, edit_bg); ListView_SetTextColor(hclist, fg);
     TreeView_SetBkColor(htree, edit_bg); TreeView_SetTextColor(htree, fg); TreeView_SetLineColor(htree, line_color);
     timeline_theme();
     dark_menus(dark);
@@ -797,7 +807,7 @@ static const struct { const wchar_t *text; int cmd; } Actions[] = {
     { L"Event", 0 }, { L"Event Properties", CMD_PROPERTIES }, { L"Copy", CMD_COPY }, { L"Copy as XML", CMD_COPY_XML },
     { L"Filter by this source", CMD_FILTER_SOURCE }, { L"Filter by this event ID", CMD_FILTER_ID }, { L"Events around this one", CMD_AROUND },
     { L"Timeline", 0 }, { L"Clear the time range", CMD_CLEAR_RANGE }, { L"Show everything", CMD_RESET_ZOOM }, { L"Timeline report…", CMD_REPORT },
-    { L"Crashes", 0 }, { L"Analyze crashes…", CMD_CRASH }, { L"Analyze a dump file…", CMD_CRASH_DUMP },
+    { L"CrashForensics", 0 }, { L"Analyze this computer", CMD_CRASH }, { L"Analyze a dump file…", CMD_CRASH_DUMP }, { L"Analyze a folder…", CMD_CRASH_FOLDER },
     { L"QuickEventSearch", 0 }, { L"Settings…", CMD_SETTINGS }, { L"User guide", CMD_GUIDE }, { L"Restart as administrator", CMD_ADMIN }, { L"About", CMD_ABOUT },
 };
 #define NACTIONS ((int)(sizeof(Actions) / sizeof(Actions[0])))
@@ -929,6 +939,9 @@ static void build_menu(void)
     AppendMenuW(chartm, MF_SEPARATOR, 0, NULL);
     item(chartm, CMD_REPORT, L"Timeline &report (PDF, CSV)…", false);
     AppendMenuW(view, MF_POPUP, (UINT_PTR)chartm, L"&Timeline");
+    item(view, CMD_VIEW_EVENTS, L"&Events\tCtrl+Shift+E", view_mode == 0);
+    item(view, CMD_VIEW_CRASH, L"&CrashForensics\tCtrl+Shift+K", view_mode == 1);
+    AppendMenuW(view, MF_SEPARATOR, 0, NULL);
     item(view, CMD_TOGGLE_LEFT, L"Log &tree\tCtrl+Alt+Left", !S.hide_left);
     item(view, CMD_TOGGLE_RIGHT, L"&Actions pane\tCtrl+Alt+Right", !S.hide_right);
     AppendMenuW(view, MF_SEPARATOR, 0, NULL);
@@ -988,8 +1001,9 @@ static void build_menu(void)
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)srch, L"&Search");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)bm, L"&Bookmarks");
     HMENU tools = CreatePopupMenu();
-    item(tools, CMD_CRASH, L"&Analyze crashes…\tCtrl+Shift+A", false);
+    item(tools, CMD_CRASH, L"&CrashForensics: analyze this computer\tCtrl+Shift+A", false);
     item(tools, CMD_CRASH_DUMP, L"Analyze a &dump file…", false);
+    item(tools, CMD_CRASH_FOLDER, L"Analyze a &folder of dumps…", false);
     AppendMenuW(tools, MF_SEPARATOR, 0, NULL);
     item(tools, CMD_REPORT, L"&Timeline report (PDF, CSV)…", false);
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)tools, L"&Tools");
@@ -1022,7 +1036,7 @@ static HACCEL make_accelerators(void)
         { FCONTROL | FSHIFT | FVIRTKEY, 'C', CMD_COPY_XML }, { FVIRTKEY, VK_F5, CMD_REFRESH }, { FCONTROL | FVIRTKEY, 'F', CMD_FIND },
         { FCONTROL | FVIRTKEY, 'I', CMD_CASE }, { FCONTROL | FVIRTKEY, 'B', CMD_WW },
         { FCONTROL | FVIRTKEY, 'M', CMD_DIA }, { FCONTROL | FVIRTKEY, 'R', CMD_REGEX },
-        { FCONTROL | FSHIFT | FVIRTKEY, 'F', CMD_ADVANCED }, { FCONTROL | FSHIFT | FVIRTKEY, 'A', CMD_CRASH }, { FCONTROL | FALT | FVIRTKEY, VK_LEFT, CMD_TOGGLE_LEFT }, { FCONTROL | FALT | FVIRTKEY, VK_RIGHT, CMD_TOGGLE_RIGHT }, { FCONTROL | FVIRTKEY, 'H', CMD_HISTORY },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'F', CMD_ADVANCED }, { FCONTROL | FSHIFT | FVIRTKEY, 'A', CMD_CRASH }, { FCONTROL | FSHIFT | FVIRTKEY, 'E', CMD_VIEW_EVENTS }, { FCONTROL | FSHIFT | FVIRTKEY, 'K', CMD_VIEW_CRASH }, { FCONTROL | FALT | FVIRTKEY, VK_LEFT, CMD_TOGGLE_LEFT }, { FCONTROL | FALT | FVIRTKEY, VK_RIGHT, CMD_TOGGLE_RIGHT }, { FCONTROL | FVIRTKEY, 'H', CMD_HISTORY },
         { FALT | FVIRTKEY, VK_LEFT, CMD_BACK }, { FALT | FVIRTKEY, VK_RIGHT, CMD_FORWARD },
         { FCONTROL | FVIRTKEY, 'D', CMD_ADD_BOOKMARK }, { FCONTROL | FSHIFT | FVIRTKEY, 'B', CMD_ORGANIZE_BOOKMARKS },
         { FVIRTKEY, VK_F1, CMD_SYNTAX },
@@ -1335,59 +1349,202 @@ static void open_saved(void)
     if (t) CloseHandle(t); else xfree(j);
 }
 
-// ------------------------------------------------------------------ crash analysis (crash.c)
+// ------------------------------------------------------------------ the CrashForensics tab (crash.c)
 
 static volatile LONG crash_running;
-static CrashReport *crash_shown;
+static CrashReport *crash_report;
+static bool crash_from_computer;      // the report is of this computer (its events can be shown around a crash)
+
+typedef struct { wchar_t *path; int flags; } CrashJob;
 
 static DWORD WINAPI crash_thread(void *p)
 {
-    wchar_t *dump = p;
-    CrashReport *r = crash_analyze(store, &lock, dump);
-    xfree(dump);
+    CrashJob *j = p;
+    CrashReport *r = crash_analyze(store, &lock, j->path, j->flags);
+    xfree(j->path); xfree(j);
     if (!PostMessageW(hwnd, WM_APP_CRASH, 0, (LPARAM)r)) crash_free(r);
     return 0;
 }
 
-static void analyze_crashes(bool one_dump)
+static void set_view(int k);
+
+static bool pick_folder(wchar_t *out)
 {
-    if (crash_running) { status(L"The crash analysis is running…"); return; }
-    wchar_t *dump = NULL;
-    if (one_dump)
-    {
-        wchar_t path[MAX_PATH];
-        if (!file_dialog(false, L"Crash dumps (*.dmp;*.mdmp;*.hdmp)\0*.dmp;*.mdmp;*.hdmp\0All files\0*.*\0", L"dmp", NULL, path)) return;
-        dump = wdup(path);
-    }
-    InterlockedExchange(&crash_running, 1);
-    status(one_dump ? L"Analyzing the dump…" : L"Analyzing crashes: the events, Windows Error Reporting's reports and the crash dumps…");
-    HANDLE t = CreateThread(NULL, 0, crash_thread, dump, 0, NULL);
-    if (t) CloseHandle(t); else { xfree(dump); InterlockedExchange(&crash_running, 0); }
+    BROWSEINFOW bi = { 0 };
+    bi.hwndOwner = hwnd; bi.lpszTitle = L"The folder with the crash dumps (subfolders too)";
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    PIDLIST_ABSOLUTE id = SHBrowseForFolderW(&bi);
+    if (!id) return false;
+    bool ok = SHGetPathFromIDListW(id, out) != 0;
+    CoTaskMemFree(id);
+    return ok;
 }
 
-
-static void crash_button(int k)
+// mode 0: this computer, 1: a dump, 2: a folder of dumps
+static void analyze_crashes(int mode)
 {
-    if (k == 2) { set_search(L"bsod: | crash: | source:WHEA-Logger"); commit_search(); return; }
+    set_view(1);
+    if (crash_running) { status(L"The crash analysis is running…"); return; }
+    CrashJob *j = xcalloc(1, sizeof(CrashJob));
+    wchar_t path[MAX_PATH];
+    if (mode == 1)
+    {
+        if (!file_dialog(false, L"Crash dumps (*.dmp;*.mdmp;*.hdmp)\0*.dmp;*.mdmp;*.hdmp\0All files\0*.*\0", L"dmp", NULL, path)) { xfree(j); return; }
+        j->path = wdup(path);
+    }
+    else if (mode == 2)
+    {
+        if (!pick_folder(path)) { xfree(j); return; }
+        j->path = wdup(path); j->flags |= CRASH_FOLDER;
+    }
+    if (S.crash_symbols) j->flags |= CRASH_SYMBOLS;
+    crash_from_computer = mode == 0;
+    InterlockedExchange(&crash_running, 1);
+    SetWindowTextW(hcsum, mode == 0 ? L"Analyzing this computer: the events, Windows Error Reporting's reports and the crash dumps…" : L"Analyzing the dumps…");
+    ListView_DeleteAllItems(hclist); SetWindowTextW(hcdetail, L"");
+    status(L"Analyzing crashes…");
+    HANDLE t = CreateThread(NULL, 0, crash_thread, j, 0, NULL);
+    if (t) CloseHandle(t); else { xfree(j->path); xfree(j); InterlockedExchange(&crash_running, 0); }
+}
+
+static void crash_save(bool pdf)
+{
+    if (!crash_report) { status(L"Analyze first."); return; }
     wchar_t path[MAX_PATH], err[400];
-    bool pdf = k == 0;
     if (!file_dialog(true, pdf ? L"PDF report (*.pdf)\0*.pdf\0" : L"CSV report (*.csv)\0*.csv\0", pdf ? L"pdf" : L"csv", pdf ? L"crash-report.pdf" : L"crash-report.csv", path)) return;
-    if (report_crash(crash_shown, path, pdf, err, 400)) status(L"The crash report was saved in %ls", path);
+    if (report_crash(crash_report, path, pdf, err, 400)) status(L"The crash report was saved in %ls", path);
     else MessageBoxW(hwnd, err, L"QuickEventSearch", MB_ICONWARNING);
+}
+
+static void crash_symbols_toggle(void)
+{
+    if (S.crash_symbols) { S.crash_symbols = false; save_settings(); InvalidateRect(hwnd, NULL, FALSE); return; }
+    if (!crash_symbols_available())
+    {
+        MessageBoxW(hwnd, L"Function names on the stacks need Debugging Tools for Windows (a part of the Windows SDK, free from Microsoft). "
+                          L"Without them the stacks show modules and offsets, which is enough to name the module at fault.", L"Function names", MB_ICONINFORMATION);
+        return;
+    }
+    if (MessageBoxW(hwnd, L"Function names come from Microsoft's public symbol server: the names and ids of the modules in the dumps are sent "
+                          L"to Microsoft (nothing else; the dumps stay here). The symbols are kept in the data folder.\n\nTurn function names on?",
+                    L"Function names", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    S.crash_symbols = true; save_settings(); InvalidateRect(hwnd, NULL, FALSE);
+}
+
+// The events of this computer within 10 minutes of a time: errors and warnings, oldest first.
+static void events_near(int64_t t, WBuf *b)
+{
+    const int64_t W = 10LL * 60 * 10000000;
+    int *pick = xmalloc(400 * sizeof(int)); int n = 0;
+    AcquireSRWLockShared(&lock);
+    for (int e = 0; e < store->n && n < 400; e++)
+    {
+        if (store->dead && store->dead[e]) continue;
+        int64_t d = store->time[e] - t;
+        if (d < -W || d > W) continue;
+        int l = store->level[e];
+        if (l < 1 || l > 3) continue;
+        pick[n++] = e;
+    }
+    for (int i = 1; i < n; i++) { int v = pick[i], k = i; while (k > 0 && store->time[pick[k - 1]] > store->time[v]) { pick[k] = pick[k - 1]; k--; } pick[k] = v; }
+    for (int i = 0; i < n && i < 120; i++)
+    {
+        int e = pick[i];
+        wchar_t when[32], line[400]; evt_format_time(store->time[e], when, 32);
+        const wchar_t *m = store_str(store, store->message[e]);
+        int ml = 0; while (m[ml] && m[ml] != '\r' && m[ml] != '\n' && ml < 140) ml++;
+        swprintf(line, 400, L"%ls  %-8ls %-36.36ls %5u  %.*ls\r\n", when + 11, evt_level_name(store->level[e]), store_str(store, store->provider[e]), store->id[e], ml, m);
+        wb_add(b, line);
+    }
+    ReleaseSRWLockShared(&lock);
+    if (!n) wb_add(b, L"(none in the index)\r\n");
+    else if (n > 120) wb_add(b, L"…\r\n");
+    xfree(pick);
+}
+
+static void show_crash(int i)
+{
+    if (!crash_report || i < 0 || i >= crash_report->n) { SetWindowTextW(hcdetail, L""); return; }
+    const CrashFinding *x = &crash_report->f[i];
+    WBuf b; wb_init(&b);
+    wchar_t t[1600], a[32], z[32];
+    evt_format_time(x->first, a, 32); evt_format_time(x->last, z, 32);
+    swprintf(t, 1600, L"%ls\r\n%d time(s), %ls%ls%ls\r\n", x->title, x->count, a, x->count > 1 ? L" to " : L"", x->count > 1 ? z : L""); wb_add(&b, t);
+    if (x->module[0])
+    {
+        swprintf(t, 1600, L"Module: %ls%ls%ls%ls%ls%ls%ls\r\n", x->module, x->version[0] ? L" " : L"", x->version, x->company[0] ? L", " : L"", x->company, x->desc[0] ? L", " : L"", x->desc);
+        wb_add(&b, t);
+    }
+    swprintf(t, 1600, L"\r\nWhat it means: %ls\r\n\r\nProbable cause (%ls confidence): %ls\r\n\r\nSeen in: %ls\r\n", x->meaning, crash_confidence(x->confidence), x->cause, x->evidence);
+    wb_add(&b, t);
+    crash_finding_extra(x, &b);
+    if (crash_from_computer && x->last)
+    {
+        wchar_t w[32]; evt_format_time(x->last, w, 32);
+        swprintf(t, 1600, L"\r\nErrors and warnings within 10 minutes of %ls (this computer's index):\r\n", w); wb_add(&b, t);
+        events_near(x->last, &b);
+    }
+    SetWindowTextW(hcdetail, b.s);
+    wb_free(&b);
 }
 
 static void show_crashes(CrashReport *r)
 {
     InterlockedExchange(&crash_running, 0);
-    status(L"Crash analysis: %d finding(s).", r->n);
-    wchar_t *text = crash_text(r);
-    crash_shown = r;
-    Theme t = theme_now();
-    static const wchar_t *const Buttons[] = { L"Save as PDF…", L"Save as CSV…", L"Show the events" };
-    dlg_text_ex(hwnd, &t, L"Crash analysis", text, Buttons, 3, crash_button, 820, 600);
-    crash_shown = NULL;
-    xfree(text);
-    crash_free(r);
+    crash_free(crash_report);
+    crash_report = r;
+    WBuf b; wb_init(&b);
+    wb_add(&b, r->summary);
+    wchar_t t[800];
+    if (r->nsus)
+    {
+        wb_add(&b, L"\r\n\r\nSuspects: ");
+        for (int i = 0; i < r->nsus && i < 6; i++)
+        {
+            swprintf(t, 800, L"%ls%d. %ls%ls%ls%ls (%d crash%ls, %ls)", i ? L";  " : L"", i + 1, r->sus[i].module, r->sus[i].company[0] ? L", " : L"", r->sus[i].company, L"",
+                     r->sus[i].crashes, r->sus[i].crashes == 1 ? L"" : L"es", crash_confidence(r->sus[i].confidence));
+            wb_add(&b, t);
+        }
+    }
+    swprintf(t, 800, L"\r\n\r\nWhat was read: %ls Crash dumps found: %d.%ls\r\n", r->scope, r->dumps_found, r->symbols ? L" Function names: from Microsoft's symbol server." : L"");
+    wb_add(&b, t);
+    if (r->notes && r->notes[0]) wb_add(&b, r->notes);
+    if (r->config && crash_from_computer) { wb_add(&b, L"\r\nCrash dump settings: "); wb_add(&b, r->config); }
+    wchar_t *fixed = xmalloc(((size_t)b.len * 2 + 2) * sizeof(wchar_t)); int k = 0;   // the edit wants \r\n
+    for (int i = 0; i < b.len; i++) { if (b.s[i] == '\n' && (i == 0 || b.s[i - 1] != '\r')) fixed[k++] = '\r'; fixed[k++] = b.s[i]; }
+    fixed[k] = 0;
+    SetWindowTextW(hcsum, fixed);
+    xfree(fixed); wb_free(&b);
+    ListView_DeleteAllItems(hclist);
+    for (int i = 0; i < r->n; i++)
+    {
+        const CrashFinding *x = &r->f[i];
+        wchar_t n[16], last[32]; swprintf(n, 16, L"%d", x->count); evt_format_time(x->last, last, 32);
+        LVITEMW it = { LVIF_TEXT, i, 0 }; it.pszText = (wchar_t *)crash_kind_name(x->kind);
+        ListView_InsertItem(hclist, &it);
+        ListView_SetItemText(hclist, i, 1, (wchar_t *)x->title);
+        ListView_SetItemText(hclist, i, 2, n);
+        ListView_SetItemText(hclist, i, 3, last);
+        ListView_SetItemText(hclist, i, 4, (wchar_t *)x->module);
+        ListView_SetItemText(hclist, i, 5, (wchar_t *)crash_confidence(x->confidence));
+    }
+    if (r->n) ListView_SetItemState(hclist, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    show_crash(r->n ? 0 : -1);
+    status(L"CrashForensics: %d finding(s).", r->n);
+    InvalidateRect(hwnd, &strip_rect, FALSE);
+}
+
+static void build_menu(void);
+static void layout(void);
+
+static void set_view(int k)
+{
+    if (view_mode == k) return;
+    view_mode = k;
+    layout();
+    build_menu();
+    InvalidateRect(hwnd, NULL, TRUE);
+    if (k == 1 && !crash_report && !crash_running) analyze_crashes(0);
 }
 
 static void layout(void);
@@ -1487,12 +1644,18 @@ static void command(int id)
     case CMD_CLEAR_LOG: clear_log(); menu_item = NULL; break;
     case CMD_OPEN_SAVED: open_saved(); break;
     case CMD_REPORT: timeline_report(); break;
-    case CMD_CRASH: analyze_crashes(false); break;
+    case CMD_CRASH: analyze_crashes(0); break;
+    case CMD_CRASH_FOLDER: analyze_crashes(2); break;
+    case CMD_CRASH_SYMBOLS: crash_symbols_toggle(); break;
+    case CMD_CRASH_PDF: crash_save(true); break;
+    case CMD_CRASH_CSV: crash_save(false); break;
+    case CMD_VIEW_EVENTS: set_view(0); break;
+    case CMD_VIEW_CRASH: set_view(1); break;
     case CMD_TOGGLE_LEFT: case CMD_TOGGLE_RIGHT:
         if (id == CMD_TOGGLE_LEFT) S.hide_left = !S.hide_left; else S.hide_right = !S.hide_right;
         layout(); build_menu(); save_settings();
         break;
-    case CMD_CRASH_DUMP: analyze_crashes(true); break;
+    case CMD_CRASH_DUMP: analyze_crashes(1); break;
     case CMD_GUIDE:
     {
         // installed beside the program by setup
@@ -1587,7 +1750,12 @@ static void make_font(void)
     font = CreateFontIndirectW(&m.lfMessageFont);
     m.lfMessageFont.lfWeight = FW_BOLD;
     bold_font = CreateFontIndirectW(&m.lfMessageFont);
-    HWND ctl[] = { hsearch, hfilter, hwhen, htree, hlist, hdetail, hactions };
+    m.lfMessageFont.lfWeight = FW_NORMAL;
+    wcscpy_s(m.lfMessageFont.lfFaceName, LF_FACESIZE, L"Consolas");
+    if (mono_font) DeleteObject(mono_font);
+    mono_font = CreateFontIndirectW(&m.lfMessageFont);
+    if (hcdetail) SendMessageW(hcdetail, WM_SETFONT, (WPARAM)mono_font, TRUE);
+    HWND ctl[] = { hsearch, hfilter, hwhen, htree, hlist, hdetail, hactions, hcsum, hclist };
     for (size_t i = 0; i < sizeof(ctl) / sizeof(ctl[0]); i++) if (ctl[i]) SendMessageW(ctl[i], WM_SETFONT, (WPARAM)font, TRUE);
     if (hactions) SendMessageW(hactions, LB_SETITEMHEIGHT, 0, D(22));
     timeline_theme();
@@ -1596,6 +1764,109 @@ static void make_font(void)
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 static RECT arrow_left, arrow_right;   // the arrows that hide and show the tree and the Actions pane
+// the view strip under the search row: the two views, then (CrashForensics) its buttons
+typedef struct { RECT r; int cmd; bool tab; } StripItem;
+static StripItem strip[10]; static int nstrip;
+
+static bool strip_short;   // the strip is narrow: the buttons' short labels
+
+static const wchar_t *strip_label(int cmd)
+{
+    if (strip_short) switch (cmd)
+    {
+    case CMD_CRASH: return L"\u21BB Analyze";
+    case CMD_CRASH_DUMP: return L"Dump\u2026";
+    case CMD_CRASH_FOLDER: return L"Folder\u2026";
+    case CMD_CRASH_SYMBOLS: return S.crash_symbols ? L"Names: on" : L"Names: off";
+    case CMD_CRASH_PDF: return L"PDF\u2026";
+    case CMD_CRASH_CSV: return L"CSV\u2026";
+    }
+    switch (cmd)
+    {
+    case CMD_VIEW_EVENTS: return L"Events";
+    case CMD_VIEW_CRASH: return L"CrashForensics";
+    case CMD_CRASH: return L"\u21BB Analyze this computer";
+    case CMD_CRASH_DUMP: return L"Dump file\u2026";
+    case CMD_CRASH_FOLDER: return L"Folder of dumps\u2026";
+    case CMD_CRASH_SYMBOLS: return S.crash_symbols ? L"Function names: on" : L"Function names: off";
+    case CMD_CRASH_PDF: return L"Save as PDF\u2026";
+    case CMD_CRASH_CSV: return L"Save as CSV\u2026";
+    }
+    return L"";
+}
+
+static void layout_strip(int x, int y, int w, int h)
+{
+    strip_rect = (RECT){ x, y, x + w, y + h };
+    static const int Tabs[] = { CMD_VIEW_EVENTS, CMD_VIEW_CRASH }, Buttons[] = { CMD_CRASH, CMD_CRASH_DUMP, CMD_CRASH_FOLDER, CMD_CRASH_SYMBOLS, CMD_CRASH_PDF, CMD_CRASH_CSV };
+    HDC dc = GetDC(hwnd); HGDIOBJ of = SelectObject(dc, font);
+    nstrip = 0;
+    int at = x;
+    for (int k = 0; k < 2; k++)
+    {
+        SIZE sz; GetTextExtentPoint32W(dc, strip_label(Tabs[k]), (int)wcslen(strip_label(Tabs[k])), &sz);
+        strip[nstrip++] = (StripItem){ { at, y, at + sz.cx + D(28), y + h }, Tabs[k], true };
+        at += sz.cx + D(30);
+    }
+    if (view_mode == 1)
+    {
+        at += D(12);
+        int need = 0;
+        strip_short = false;
+        for (int k = 0; k < 6; k++) { SIZE sz; GetTextExtentPoint32W(dc, strip_label(Buttons[k]), (int)wcslen(strip_label(Buttons[k])), &sz); need += sz.cx + D(22); }
+        if (at + need > x + w) strip_short = true;
+        for (int k = 0; k < 6; k++)
+        {
+            SIZE sz; GetTextExtentPoint32W(dc, strip_label(Buttons[k]), (int)wcslen(strip_label(Buttons[k])), &sz);
+            if (at + sz.cx + D(18) > x + w) break;
+            strip[nstrip++] = (StripItem){ { at, y + D(2), at + sz.cx + D(18), y + h - D(2) }, Buttons[k], false };
+            at += sz.cx + D(22);
+        }
+    }
+    SelectObject(dc, of); ReleaseDC(hwnd, dc);
+}
+
+static void paint_strip(HDC dc)
+{
+    HBRUSH lb = CreateSolidBrush(line_color), ab = CreateSolidBrush(accent);
+    HGDIOBJ of = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    FillRect(dc, &strip_rect, bg_brush);
+    RECT base = { strip_rect.left, strip_rect.bottom - 1, strip_rect.right, strip_rect.bottom };
+    FillRect(dc, &base, lb);
+    for (int i = 0; i < nstrip; i++)
+    {
+        StripItem *it = &strip[i];
+        bool on = it->tab && ((it->cmd == CMD_VIEW_EVENTS) == (view_mode == 0));
+        if (it->tab)
+        {
+            if (on)
+            {
+                FillRect(dc, &it->r, edit_brush);
+                RECT u = { it->r.left, it->r.bottom - D(2), it->r.right, it->r.bottom }; FillRect(dc, &u, ab);
+            }
+            SelectObject(dc, on ? bold_font : font);
+            SetTextColor(dc, on ? fg : dim);
+        }
+        else
+        {
+            bool busy = it->cmd == CMD_CRASH && crash_running;
+            FrameRect(dc, &it->r, lb);
+            SelectObject(dc, font);
+            SetTextColor(dc, busy ? dim : (it->cmd == CMD_CRASH_SYMBOLS && S.crash_symbols) ? accent : fg);
+        }
+        RECT t = it->r;
+        DrawTextW(dc, strip_label(it->cmd), -1, &t, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    }
+    SelectObject(dc, of);
+    DeleteObject(lb); DeleteObject(ab);
+}
+
+static int strip_at(POINT p)
+{
+    for (int i = 0; i < nstrip; i++) if (PtInRect(&strip[i].r, p)) return strip[i].cmd;
+    return 0;
+}
 
 static void layout(void)
 {
@@ -1618,7 +1889,36 @@ static void layout(void)
     ShowWindow(hactions, S.hide_right ? SW_HIDE : SW_SHOW);
     if (!S.hide_left) MoveWindow(htree, 0, 0, left, H, TRUE);
     if (!S.hide_right) MoveWindow(hactions, W - right, 0, right, H, TRUE);
-    int y = g + sh + g, rest = H - y;
+    int y = g + sh + g;
+    int vh = D(28);
+    layout_strip(cx, y, cw, vh);
+    y += vh + g;
+    bool ev = view_mode == 0;
+    HWND evs[] = { htimeline, hlist, htabs, hdetail }, crs[] = { hcsum, hclist, hcdetail };
+    for (int k = 0; k < 4; k++) ShowWindow(evs[k], ev ? SW_SHOW : SW_HIDE);
+    for (int k = 0; k < 3; k++) ShowWindow(crs[k], ev ? SW_HIDE : SW_SHOW);
+    if (!ev)
+    {
+        // CrashForensics: the summary, the findings, the finding's detail
+        int all = H - y - g;
+        int sh2 = clampi(all / 4, D(90), D(210)), lh2 = clampi(all * 3 / 10, D(90), all - sh2 - D(120));
+        MoveWindow(hcsum, cx, y, cw, sh2, TRUE); y += sh2 + g;
+        MoveWindow(hclist, cx, y, cw, lh2, TRUE); y += lh2 + g;
+        {
+            // the Finding column takes what the others leave
+            int fixed = 0; for (int c = 0; c < 6; c++) if (c != 1) fixed += ListView_GetColumnWidth(hclist, c);
+            RECT lr; GetClientRect(hclist, &lr);
+            int fw2 = lr.right - fixed - GetSystemMetricsForDpi(SM_CXVSCROLL, (UINT)dpi);
+            ListView_SetColumnWidth(hclist, 1, fw2 < D(160) ? D(160) : fw2);
+        }
+        MoveWindow(hcdetail, cx, y, cw, H - y, TRUE);
+        splits[SPLIT_TIMELINE] = splits[SPLIT_DETAIL] = (RECT){ 0 };
+        splits[SPLIT_LEFT] = S.hide_left ? (RECT){ 0 } : (RECT){ left, 0, left + g, H };
+        splits[SPLIT_RIGHT] = S.hide_right ? (RECT){ 0 } : (RECT){ W - right - g, 0, W - right, H };
+        InvalidateRect(hwnd, NULL, TRUE);
+        return;
+    }
+    int rest = H - y;
     int tl = clampi(D(S.timeline_h), D(40), rest / 2);
     MoveWindow(htimeline, cx, y, cw, tl, TRUE);
     splits[SPLIT_TIMELINE] = (RECT){ cx, y + tl, cx + cw, y + tl + g };
@@ -1681,6 +1981,21 @@ static HWND child(const wchar_t *cls, const wchar_t *text, DWORD style, DWORD ex
     return CreateWindowExW(ex, cls, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0, hwnd, (HMENU)(INT_PTR)id, inst, NULL);
 }
 
+// The rows of a list: the theme's text colour; an extra theme's selection colours (not the system's).
+static LRESULT list_draw(HWND lv, NMLVCUSTOMDRAW *cd)
+{
+    if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+    if (cd->nmcd.dwDrawStage != CDDS_ITEMPREPAINT) return CDRF_DODEFAULT;
+    cd->clrText = fg;
+    if (extra_theme && ListView_GetItemState(lv, (int)cd->nmcd.dwItemSpec, LVIS_SELECTED))
+    {
+        cd->clrText = row_sel_text; cd->clrTextBk = row_sel;
+        cd->nmcd.uItemState &= ~(UINT)(CDIS_SELECTED | CDIS_FOCUS);
+        return CDRF_NEWFONT;
+    }
+    return CDRF_DODEFAULT;
+}
+
 static void create_children(void)
 {
     hsearch = child(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, IDC_SEARCH);
@@ -1698,6 +2013,18 @@ static void create_children(void)
     htabs = child(TABS_CLASS, L"", 0, 0, IDC_TABS);
     hdetail = child(L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, WS_EX_CLIENTEDGE, IDC_DETAIL);
     hactions = child(L"LISTBOX", L"", WS_VSCROLL | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT, WS_EX_CLIENTEDGE, IDC_ACTIONS);
+    // the CrashForensics tab (hidden until chosen)
+    hcsum = child(L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY, WS_EX_CLIENTEDGE, IDC_CSUM);
+    hclist = child(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL, WS_EX_CLIENTEDGE, IDC_CLIST);
+    ListView_SetExtendedListViewStyle(hclist, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    SetWindowSubclass(hclist, header_text, 0, 0);
+    {
+        static const wchar_t *const Cols[] = { L"Kind", L"Finding", L"Times", L"Last", L"Module", L"Confidence" };
+        static const int Widths[] = { 110, 330, 46, 125, 170, 80 };
+        for (int c = 0; c < 6; c++) { LVCOLUMNW col = { LVCF_TEXT | LVCF_WIDTH | LVCF_FMT, c == 2 ? LVCFMT_RIGHT : LVCFMT_LEFT, D(Widths[c]) }; col.pszText = (wchar_t *)Cols[c]; ListView_InsertColumn(hclist, c, &col); }
+    }
+    hcdetail = child(L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY, WS_EX_CLIENTEDGE, IDC_CDETAIL);   // wraps
+    ShowWindow(hcsum, SW_HIDE); ShowWindow(hclist, SW_HIDE); ShowWindow(hcdetail, SW_HIDE);
     for (int i = 0; i < NACTIONS; i++)
         if (Actions[i].cmd != CMD_ADMIN || !is_admin()) SendMessageW(hactions, LB_ADDSTRING, 0, (LPARAM)i);
     make_font();
@@ -1872,6 +2199,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     {
         PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
         FillRect(dc, &status_rect, bg_brush);
+        paint_strip(dc);
         {
             // the arrows: ◀ hides the tree (▶ shows it again); ▶ hides the Actions pane (◀ shows it)
             HBRUSH lb2 = CreateSolidBrush(line_color);
@@ -1918,7 +2246,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (LOWORD(lp) == HTCLIENT && (HWND)wp == h)
         {
             POINT p; GetCursorPos(&p); ScreenToClient(h, &p);
-            if (PtInRect(&arrow_left, p) || PtInRect(&arrow_right, p)) { SetCursor(LoadCursorW(NULL, IDC_HAND)); return TRUE; }
+            if (PtInRect(&arrow_left, p) || PtInRect(&arrow_right, p) || strip_at(p)) { SetCursor(LoadCursorW(NULL, IDC_HAND)); return TRUE; }
             int s = dragging != SPLIT_NONE ? dragging : split_at(p);
             if (s != SPLIT_NONE) { SetCursor(LoadCursorW(NULL, s == SPLIT_LEFT || s == SPLIT_RIGHT ? IDC_SIZEWE : IDC_SIZENS)); return TRUE; }
         }
@@ -1928,6 +2256,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
         if (PtInRect(&arrow_left, p)) { command(CMD_TOGGLE_LEFT); return 0; }
         if (PtInRect(&arrow_right, p)) { command(CMD_TOGGLE_RIGHT); return 0; }
+        { int c = strip_at(p); if (c) { command(c); return 0; } }
         dragging = split_at(p);
         if (dragging != SPLIT_NONE) SetCapture(h);
         return 0;
@@ -1967,10 +2296,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_APP_INDEX: refresh_results(); return 0;
     case WM_APP_RESULTS: take_results((Result *)lp); return 0;
-    case WM_APP_CRASH:
-        if (dlg_busy()) { crash_free((CrashReport *)lp); InterlockedExchange(&crash_running, 0); status(L"Close the open window, then analyze the crashes again."); return 0; }
-        show_crashes((CrashReport *)lp);
-        return 0;
+    case WM_APP_CRASH: show_crashes((CrashReport *)lp); return 0;
     case WM_APP_SAVED:
     {
         OpenJob *j = (OpenJob *)lp;
@@ -1999,6 +2325,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         int id = LOWORD(wp), code = HIWORD(wp);
         if (id == IDC_SEARCH && code == EN_CHANGE)
         {
+            if (view_mode == 1 && GetFocus() == hsearch) set_view(0);   // typing a search: back to the events
             search();
             if (!navigating) SetTimer(h, TIMER_COMMIT, 1500, NULL);
             return 0;
@@ -2006,7 +2333,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (id == IDC_FILTER && code == CBN_SELCHANGE)
         {
             int k = (int)SendMessageW(hfilter, CB_GETCURSEL, 0, 0);
-            if (k >= 0 && k < S.nfilters) { S.filter = k; save_settings(); build_menu(); search(); }
+            if (k >= 0 && k < S.nfilters) { S.filter = k; save_settings(); build_menu(); set_view(0); search(); }
             return 0;
         }
         if (id == IDC_WHEN && code == CBN_SELCHANGE)
@@ -2056,25 +2383,14 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 return 0;
             case NM_RETURN: case NM_DBLCLK: properties(); return 0;
             case NM_RCLICK: { POINT p; GetCursorPos(&p); list_menu(p); return 0; }
-            case NM_CUSTOMDRAW:
-            {
-                NMLVCUSTOMDRAW *cd = (NMLVCUSTOMDRAW *)lp;
-                if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
-                if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT)
-                {
-                    cd->clrText = fg;
-                    // an extra theme: the selected row in the theme's selection colours (not the system's)
-                    if (extra_theme && ListView_GetItemState(hlist, (int)cd->nmcd.dwItemSpec, LVIS_SELECTED))
-                    {
-                        cd->clrText = row_sel_text; cd->clrTextBk = row_sel;
-                        cd->nmcd.uItemState &= ~(UINT)(CDIS_SELECTED | CDIS_FOCUS);
-                        return CDRF_NEWFONT;
-                    }
-                    return CDRF_DODEFAULT;
-                }
-                return CDRF_DODEFAULT;
+            case NM_CUSTOMDRAW: return list_draw(hlist, (NMLVCUSTOMDRAW *)lp);
             }
-            }
+        }
+        if (n->idFrom == IDC_CLIST)
+        {
+            if (n->code == NM_CUSTOMDRAW) return list_draw(hclist, (NMLVCUSTOMDRAW *)lp);
+            if (n->code == LVN_ITEMCHANGED) { NMLISTVIEW *v = (NMLISTVIEW *)lp; if ((v->uNewState & LVIS_SELECTED) && !(v->uOldState & LVIS_SELECTED)) show_crash(v->iItem); }
+            return 0;
         }
         if (n->idFrom == IDC_TIMELINE)
         {

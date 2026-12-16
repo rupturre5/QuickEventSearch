@@ -8,7 +8,7 @@ linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.3.0
+## Status: 1.4.0
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -33,13 +33,17 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   path, maximum size, what happens when full, events, size, dates), Save All Events As (.evtx), Clear Log (saving it
   first if you want); Open Saved Log (.evtx: read into the index under Saved Logs, searchable like the others, kept
   whatever its age) and Remove Saved Log; the events found saved as CSV (UTF-8, opens in Excel) or XML.
-- **Crash analysis (M7):** Tools > Analyze crashes (Ctrl+Shift+A) or Analyze a dump file: stop errors with their
-  meaning and, from the dump, the driver at fault (maker, version); unexpected shutdowns (power, freeze, power
-  button); graphics driver recoveries; hardware (WHEA) and disk errors; program crashes and hangs grouped by program.
-  Each with a probable cause and a confidence; reports as PDF or CSV (file names only: no path, account or computer).
-  Sources: the indexed events, Windows Error Reporting's Report.wer files, crash dumps (the kernel dump header; Windows'
-  dbgeng.dll for modules and stacks, no symbols, no network) and Microsoft's bug check code reference. Built from
-  public formats and documentation only. `qes crash <file.qes> [file.dmp]` prints the analysis.
+- **CrashForensics (M7, M8):** a tab next to Events (Ctrl+Shift+K; Ctrl+Shift+A analyzes): a summary with the
+  assumption, the suspects (modules ranked across crashes) and the crash dump settings with advice; the findings; the
+  detail of each: the stop code's parameters explained, the module at fault (maker, version), the stack, the drivers
+  not made by Microsoft loaded in the dump, every occurrence, and the errors and warnings of the index within 10
+  minutes. Stop errors, unexpected shutdowns (power, freeze, power button), graphics driver recoveries, hardware (WHEA)
+  and disk errors, program crashes and hangs grouped by program. Analyze this computer, one dump, or a folder of dumps.
+  Function names on the stacks are optional and off by default (Microsoft's public symbol server, which receives the
+  module names; needs Debugging Tools for Windows). Reports as PDF or CSV (file names only: no path, account or
+  computer). Sources: the indexed events, Windows Error Reporting's Report.wer files, crash dumps (the kernel dump
+  header; dbgeng.dll for modules and stacks) and Microsoft's bug check code reference. Built from public formats and
+  documentation only. `qes crash <file.qes> [file.dmp | folder] [--symbols]` prints the analysis.
 - **Themes:** System, Light, Dark, Gray, Black and 28 more (View > Theme > More light / dark themes, or Settings):
   `src\themes.h`, the palettes of `themes.rs` (colour values of the gedit style schemes at
   https://github.com/mig/gedit-themes). An extra theme colours the window, menus bar, list (its selected row too),
@@ -75,6 +79,7 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
 | M5 | Live updates, the user guide, release 1.0 (1.0.0, done) |
 | M6 | Timeline report on demand (PDF, CSV) (1.1.0, done) |
 | M7 | Crash analysis on demand: Windows crash dumps, WER reports and crash events, a probable cause, a report (PDF, CSV) (1.2.0, done) |
+| M8 | The CrashForensics tab: suspects, parameters, stacks, drivers, events around a crash, dump settings, folders of dumps, optional symbols (1.4.0, done) |
 
 ## Building
 

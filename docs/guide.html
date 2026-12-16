@@ -34,7 +34,7 @@ timeline of the events found. It keeps its own index of the events, so a search 
 
 <ul class="toc">
   <li>1. Installing and starting</li><li>2. The window</li><li>3. Searching</li><li>4. Filters, When, history and bookmarks</li>
-  <li>5. The timeline</li><li>6. Working with events and logs</li><li>6a. Crash analysis</li><li>7. The index and privacy</li><li>8. Settings</li>
+  <li>5. The timeline</li><li>6. Working with events and logs</li><li>6a. CrashForensics</li><li>7. The index and privacy</li><li>8. Settings</li>
   <li>9. Keyboard shortcuts</li><li>10. Search syntax reference</li><li>11. Command line (qes)</li><li>12. Troubleshooting</li>
 </ul>
 
@@ -132,26 +132,36 @@ happened just before and after.</td></tr>
 kept whatever its age. Remove Saved Log takes it out again.</td></tr>
 </table>
 
-<h2>6a. Crash analysis</h2>
-<p><b>Tools › Analyze crashes</b> (Ctrl+Shift+A, or Actions › Crashes) looks at everything this computer recorded about
-crashes and gives a probable cause for each, with a confidence (low, medium, high):</p>
+<h2>6a. CrashForensics</h2>
+<p>The <b>CrashForensics</b> tab (the strip under the search box, View › CrashForensics, Ctrl+Shift+K, Ctrl+Shift+A, or
+Actions › CrashForensics) looks at everything this computer recorded about crashes and gives a probable cause for each,
+with a confidence (low, medium, high). <b>Events</b> (Ctrl+Shift+E) goes back to the events.</p>
 <ul>
-<li><b>Stop errors</b> (blue screens): the stop code, its meaning (from Microsoft's bug check reference) and, when a
-crash dump exists, the driver at fault, its maker and version. A driver not made by Microsoft named by the dump is the
-strongest lead.</li>
+<li><b>Stop errors</b> (blue screens): the stop code, its meaning and its four parameters explained (from Microsoft's
+bug check code reference) and, when a crash dump exists, the driver at fault, its maker and version, the stack and the
+drivers not made by Microsoft that were loaded. A driver not made by Microsoft named by the dump is the strongest lead.</li>
 <li><b>Unexpected shutdowns</b> without a stop code (power loss, a hard freeze, the power button held).</li>
 <li><b>Graphics driver recoveries</b>, <b>hardware errors</b> (WHEA), <b>disk errors</b>, and dumps Windows could not write.</li>
-<li><b>Program crashes and hangs</b>, grouped by program: the module and error code, and whether the fault is the
-program's, a module from another maker loaded into it, or only surfaced in Windows' code.</li>
+<li><b>Program crashes and hangs</b>, grouped by program: the module and error code, the stack from the dump, and
+whether the fault is the program's, a module from another maker loaded into it, or only surfaced in Windows' code.</li>
 </ul>
-<p>It reads the events of the index, Windows Error Reporting's reports, and the crash dumps in C:\Windows\Minidump,
-C:\Windows\MEMORY.DMP, C:\Windows\LiveKernelReports and your CrashDumps folder (the Windows folders need
-administrator rights). <b>Analyze a dump file</b> reads one .dmp you choose. Dumps are read with Windows' own debugger
-engine, without symbols and without any network access; they never leave the computer.</p>
-<p><b>Save as PDF / CSV</b> in the result window makes a report of the findings. Reports name files (drivers, programs)
-only: no path, account or computer name. The result is an assumption, not a certainty: check it before acting on it.
-If a stop error has no dump, set Windows to keep a small memory dump (System Properties › Advanced › Startup and
-Recovery) and analyze again after the next one.</p>
+<p>The tab has three parts: the <b>summary</b> (the assumption, the <b>suspects</b>: the modules named, ranked by how
+many crashes they are in and how sure the finding is, and how Windows is set to write crash dumps, with advice),
+the <b>findings</b>, and the <b>detail</b> of the finding chosen: what it means, the probable cause, the parameters,
+the stack, the drivers, each occurrence, and the errors and warnings of the index within 10 minutes of the crash.</p>
+<p>Its buttons: <b>Analyze this computer</b> reads the events of the index, Windows Error Reporting's reports and the
+dumps in C:\Windows\Minidump, C:\Windows\MEMORY.DMP, C:\Windows\LiveKernelReports and your CrashDumps folder (the
+Windows folders need administrator rights). <b>Dump file</b> reads one .dmp; <b>Folder of dumps</b> reads all the dumps
+of a folder and its subfolders (dumps copied from another computer, for example). Dumps are read with Windows' own
+debugger engine; they never leave the computer.</p>
+<p><b>Function names</b> is off by default: the stacks show modules and offsets (module+0x1234), enough to name the
+module at fault. Turned on, the stacks show function names, taken from Microsoft's public symbol server: the names and
+ids of the modules in the dumps are sent to Microsoft (nothing else) and the symbols are kept in the data folder. It
+needs Debugging Tools for Windows (a free part of the Windows SDK).</p>
+<p><b>Save as PDF / CSV</b> makes a report: the assumption, the suspects, the findings with their parameters, stacks and
+drivers, and the dump settings. Reports name files (drivers, programs) only: no path, account or computer name. The
+result is an assumption, not a certainty: check it before acting on it. If a stop error has no dump, set Windows to keep
+a small memory dump (System Properties › Advanced › Startup and Recovery) and analyze again after the next one.</p>
 
 <h2>7. The index and privacy</h2>
 <p>The index is <code>%LOCALAPPDATA%\QuickEventSearch\index.qes</code>, with <code>settings.json</code> and
@@ -180,7 +190,8 @@ the days kept are dropped; F5 updates at once; Rebuild the index reads everythin
 <tr><td>Ctrl+H</td><td>Search history</td><td>Alt+Left / Right</td><td>Back / Forward</td></tr>
 <tr><td>Ctrl+D</td><td>Add bookmark</td><td>Ctrl+Shift+B</td><td>Organize bookmarks</td></tr>
 <tr><td>Ctrl+1 … Ctrl+9</td><td>Sort by a column</td><td>Ctrl+P, Ctrl+,</td><td>Settings</td></tr>
-<tr><td>Ctrl+Shift+A</td><td>Analyze crashes</td><td>Ctrl+Alt+Left / Right</td><td>Hide or show the tree / Actions</td></tr>
+<tr><td>Ctrl+Shift+A</td><td>CrashForensics: analyze this computer</td><td>Ctrl+Alt+Left / Right</td><td>Hide or show the tree / Actions</td></tr>
+<tr><td>Ctrl+Shift+K</td><td>The CrashForensics tab</td><td>Ctrl+Shift+E</td><td>The Events tab</td></tr>
 <tr><td>F5</td><td>Update the index</td><td>Esc</td><td>Clear the search, then hide to the tray</td></tr>
 </table>
 
@@ -214,7 +225,7 @@ the days kept are dropped; F5 updates at once; Rebuild the index reads everythin
 <tr><td><code>qes props &lt;log&gt;</code></td><td>A log's properties</td></tr>
 <tr><td><code>qes export &lt;log&gt; &lt;file.evtx&gt;</code></td><td>Saves a log</td></tr>
 <tr><td><code>qes open &lt;file.qes&gt; &lt;file.evtx&gt;</code></td><td>Reads a saved log into an index</td></tr>
-<tr><td><code>qes crash &lt;file.qes&gt; [file.dmp]</code></td><td>The crash analysis as text (of an index, or of one dump)</td></tr>
+<tr><td><code>qes crash &lt;file.qes&gt; [file.dmp | folder] [--symbols]</code></td><td>The crash analysis as text (of an index, of one dump or of a folder of dumps)</td></tr>
 <tr><td><code>qes channels [--all]</code> · <code>latest</code> · <code>message</code> · <code>xml</code></td><td>The logs and their events, read directly</td></tr>
 </table>
 

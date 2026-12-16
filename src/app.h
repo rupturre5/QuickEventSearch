@@ -44,7 +44,8 @@ typedef struct {
     int win_x, win_y, win_w, win_h;         // 96-dpi; x -1: centred
     bool maximized;
     int left_w, right_w, detail_pct;        // the panes: tree and Actions widths (96-dpi), the event pane's share (%)
-    bool hide_left, hide_right;             // the tree, the Actions pane hidden (the arrows by the search box)
+    bool hide_left, hide_right;
+    bool crash_symbols;                     // CrashForensics: function names from Microsoft's symbol server (off by default)             // the tree, the Actions pane hidden (the arrows by the search box)
     int timeline_h;                         // the timeline's height (96-dpi)
     int chart;                              // the timeline's chart: 0 stacked bars, 1 lines, 2 area, 3 heat map
     int when;                               // the time window searched: 0 all, last hour, 4 hours, day, week, year
