@@ -8,7 +8,7 @@ linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: M4 (0.5.0)
+## Status: 1.0.0
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -33,6 +33,11 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   path, maximum size, what happens when full, events, size, dates), Save All Events As (.evtx), Clear Log (saving it
   first if you want); Open Saved Log (.evtx: read into the index under Saved Logs, searchable like the others, kept
   whatever its age) and Remove Saved Log; the events found saved as CSV (UTF-8, opens in Excel) or XML.
+- **Live (M5):** the program subscribes to every log it reads; new events are in the index and the list within a
+  second or two (the status bar shows how many logs it follows). Every 5 minutes it also looks for new logs; live
+  changes are saved at most every 5 minutes and on exit.
+- **User guide:** `docs\QuickEventSearch-User-Guide.pdf` (Help > User guide; installed by setup), made from
+  `docs\guide.html` by `docs\build-guide.ps1` (Microsoft Edge prints it).
 - **Index:** as in M1 (every log with events, kept up to date, saved in `%LOCALAPPDATA%`), plus Rebuild and the
   number of days kept in Settings (1–3650; Last year needs 365). The index file's format is now `QESI0002`: an older
   index is read again once.
@@ -50,7 +55,7 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
 | M2 | QuickSearch's window: themes (System, Light, Dark, Gray, Black), shortcuts, filters, bookmarks, history, settings, resize bars, When (done) |
 | M3 | The timeline: zoom, choosing a time range as a filter, bars / lines / area / heat map (0.4.0, done) |
 | M4 | Event Viewer's actions: Event Properties, filter by source / ID, events around this one, log properties, clear, save as .evtx, open saved logs, CSV / XML (0.5.0, done) |
-| M5 | Live updates, the user guide, release 1.0 |
+| M5 | Live updates, the user guide, release 1.0 (1.0.0, done) |
 | M6 | Timeline report on demand (PDF, CSV) |
 | M7 | Crash analysis on demand: Windows crash dumps, WER reports and crash events, a probable cause, a report (PDF, CSV) |
 
@@ -60,7 +65,8 @@ Needs Visual Studio Build Tools with the C++ workload and a Windows SDK (found w
 
     build-native.cmd          builds bin\ and the release files in dist\, each with the version at the end:
                               QuickEventSearch-<v>.exe, QuickEventSearch-Setup-<v>.exe,
-                              QuickEventSearch-Uninstall-<v>.exe, qes-<v>.exe
+                              QuickEventSearch-Uninstall-<v>.exe, qes-<v>.exe,
+                              QuickEventSearch-User-Guide-<v>.pdf (when docs\QuickEventSearch-User-Guide.pdf exists)
     build-native.cmd test     also runs the engine tests and the setup tests (install, update, uninstall in a test folder)
 
 The version is in `src\version.h`. Setup installs the program under its plain name (`QuickEventSearch.exe`), so

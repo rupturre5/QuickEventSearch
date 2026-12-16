@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>QuickEventSearch User Guide</title>
+<style>
+  @page { size: A4; margin: 18mm 17mm 18mm 17mm; }
+  body { font-family: "Segoe UI", sans-serif; font-size: 10pt; line-height: 1.45; color: #1b1d21; }
+  h1 { font-size: 22pt; margin: 0 0 4pt 0; color: #145dbf; }
+  .sub { color: #5d6470; margin: 0 0 18pt 0; }
+  h2 { font-size: 13.5pt; margin: 18pt 0 5pt 0; color: #145dbf; border-bottom: 1px solid #d9dde3; padding-bottom: 2pt; page-break-after: avoid; }
+  h3 { font-size: 11pt; margin: 10pt 0 3pt 0; page-break-after: avoid; }
+  p { margin: 0 0 6pt 0; }
+  ul { margin: 0 0 6pt 0; padding-left: 16pt; }
+  li { margin: 0 0 2pt 0; }
+  code { font-family: Consolas, monospace; font-size: 9pt; background: #eef0f3; padding: 0 2pt; }
+  table { border-collapse: collapse; width: 100%; margin: 3pt 0 9pt 0; page-break-inside: auto; }
+  tr { page-break-inside: avoid; }
+  td, th { border: 0.5pt solid #d9dde3; padding: 3pt 6pt; vertical-align: top; font-size: 9pt; text-align: left; }
+  th { background: #f4f5f7; color: #5d6470; }
+  td:first-child { white-space: nowrap; }
+  .note { background: #f1f6fd; border-left: 3pt solid #4da6f5; padding: 5pt 8pt; margin: 6pt 0 9pt 0; }
+  .toc { list-style: none; padding-left: 0; } .toc li { margin: 0; }
+</style>
+</head>
+<body>
+
+<h1>QuickEventSearch</h1>
+<p class="sub">User guide · version {{VERSION}} · by Alexandru Gabriel Vasile</p>
+
+<p>QuickEventSearch finds events in the Windows event logs as you type. It looks like Event Viewer (the logs on the
+left, the events and the selected event in the middle, Actions on the right), with a search box on top and a
+timeline of the events found. It keeps its own index of the events, so a search over every log takes milliseconds.</p>
+
+<ul class="toc">
+  <li>1. Installing and starting</li><li>2. The window</li><li>3. Searching</li><li>4. Filters, When, history and bookmarks</li>
+  <li>5. The timeline</li><li>6. Working with events and logs</li><li>7. The index and privacy</li><li>8. Settings</li>
+  <li>9. Keyboard shortcuts</li><li>10. Search syntax reference</li><li>11. Command line (qes)</li><li>12. Troubleshooting</li>
+</ul>
+
+<h2>1. Installing and starting</h2>
+<p>Run <code>QuickEventSearch-Setup-{{VERSION}}.exe</code>. Setup checks the computer (among others, the event logs it can
+read and whether the Security log needs administrator rights), then installs the program for you or for every user, with Start menu and desktop
+shortcuts and, if you want, a start with Windows. An update installs over the previous version and keeps your
+settings and index. <code>QuickEventSearch-{{VERSION}}.exe</code> also runs without installing.</p>
+<p>The first start reads the events of the last 90 days of every log that has events; this takes a few seconds and
+the window can be used meanwhile. Later starts load the saved index at once and read only the new events.</p>
+<div class="note">The <b>Security</b> log can only be read with administrator rights. Use <b>File › Restart as
+administrator</b> (or the button in Settings) to include it.</div>
+
+<h2>2. The window</h2>
+<table>
+<tr><th>Part</th><th>What it does</th></tr>
+<tr><td>Log tree (left)</td><td>As in Event Viewer: Windows Logs, Applications and Services Logs, Saved Logs. Choosing a
+log or folder limits the search to it; <i>Event Viewer (Local)</i> searches every log. Right-click a log for its
+actions.</td></tr>
+<tr><td>Search box</td><td>Type words, fields and operators (section 3). Results appear as you type.</td></tr>
+<tr><td>Filter</td><td>A saved search added to yours: Errors and critical, Application crashes, Sign-ins… (section 4).</td></tr>
+<tr><td>When</td><td>All, Last hour, Last 4 hours, Last day, Last week, Last year.</td></tr>
+<tr><td>Timeline</td><td>The events found over time, by level (section 5).</td></tr>
+<tr><td>Event list</td><td>Level, Date and Time, Source, Event ID, Task Category, Log, and optional columns. Click a
+header to sort.</td></tr>
+<tr><td>General / Details</td><td>The selected event: a summary and its message, or its XML.</td></tr>
+<tr><td>Actions (right)</td><td>One click runs an action, grouped as in Event Viewer.</td></tr>
+<tr><td>Status bar</td><td>Events found and the search time, the filter, the time range, the index and live updates.</td></tr>
+</table>
+<p>Drag the bars between the panes to resize them: the log tree, the Actions pane, the timeline's height and the
+split between the list and the event pane. The sizes are remembered.</p>
+
+<h2>3. Searching</h2>
+<p>Every word must be found somewhere in the event: its message, source, log, task category, event data, computer or
+user. Case and accents are ignored unless you ask (<i>cafe</i> finds <i>café</i>; Romanian ș and ț too). A number up
+to 65535 also finds that event ID.</p>
+<table>
+<tr><th>You type</th><th>It finds</th></tr>
+<tr><td><code>disk error</code></td><td>Events with both words</td></tr>
+<tr><td><code>id:41 | id:6008</code></td><td>Either (OR binds tighter than AND)</td></tr>
+<tr><td><code>service !log:system</code></td><td>“service” outside the System log</td></tr>
+<tr><td><code>"failed to start"</code></td><td>The exact phrase</td></tr>
+<tr><td><code>level:critical;error date:today</code></td><td>Today's errors and critical events</td></tr>
+<tr><td><code>source:kernel-power id:41</code></td><td>Unexpected shutdowns</td></tr>
+<tr><td><code>log:security id:4625 date:past7days</code></td><td>Failed sign-ins of the last week</td></tr>
+<tr><td><code>crash:</code></td><td>The Application crashes filter, as a macro</td></tr>
+<tr><td><code>regex:"fail(ed|ure)"</code></td><td>A regular expression</td></tr>
+</table>
+<p>The Search menu has the options Match case (Ctrl+I), Match whole word (Ctrl+B), Match diacritics (Ctrl+M) and
+Enable regex (Ctrl+R). <b>Filter Current Log</b> (Ctrl+Shift+F) builds a search from a form like Event Viewer's:
+logged time, levels, sources, event IDs (<code>1,3,5-99,-76</code>: a minus excludes), task, user, computer and words.</p>
+
+<h2>4. Filters, When, history and bookmarks</h2>
+<p><b>Filters</b> are saved searches chosen next to the search box. Built in: Everything, Errors and critical,
+Warnings, Application crashes, Unexpected shutdowns, Start-up and shutdown, Sign-ins, Failed sign-ins, Services,
+Windows Update, Installs, PowerShell, Disks and storage, Network. Each has a <b>macro</b>: type <code>crash:</code>,
+<code>bsod:</code>, <code>boot:</code>, <code>logon:</code> in a search; <code>crash:notepad</code> means both. Add your
+own with Search › Add to filters, change them in Organize filters.</p>
+<p><b>When</b> limits the search to the last hour, 4 hours, day, week or year. The index keeps 90 days by default; for
+Last year set <i>Keep events of the last 365 days</i> in Settings.</p>
+<p><b>History</b> (Ctrl+H) keeps the searches you used; Back and Forward (Alt+Left, Alt+Right) move between them.
+<b>Bookmarks</b> (Ctrl+D to add, Ctrl+Shift+B to organize) remember a search with its filter and sort order, and
+appear in the Bookmarks menu.</p>
+
+<h2>5. The timeline</h2>
+<ul>
+<li><b>Charts</b> (right-click, or View › Timeline): bars, lines or area by level (errors red, warnings amber, the
+rest blue), or a heat map of the week (days by hours) that shows when events happen.</li>
+<li><b>Zoom</b> with the mouse wheel; pan with Shift+wheel or by dragging with the middle button; double-click shows
+everything. The bars adapt from seconds to months.</li>
+<li><b>Time range:</b> drag across the timeline to keep only the events of that range in the list. Esc on the
+timeline, or <i>Clear the time range</i>, shows all again; <i>Zoom to the time range</i> enlarges it.</li>
+<li>Pointing at a bar shows its time and counts; clicking selects its first event.</li>
+</ul>
+
+<h2>6. Working with events and logs</h2>
+<table>
+<tr><th>Action</th><th>What it does</th></tr>
+<tr><td>Event Properties (Enter)</td><td>The event in a window of its own, General and Details, with Previous and Next.</td></tr>
+<tr><td>Copy / Copy as XML</td><td>Ctrl+C, Ctrl+Shift+C.</td></tr>
+<tr><td>Filter by this source / event ID</td><td>Searches for the selected event's source (and ID).</td></tr>
+<tr><td>Events around this one</td><td>Every event of every log within 5 minutes of it, the event selected: what
+happened just before and after.</td></tr>
+<tr><td>Save as CSV / XML</td><td>The events found, in the list's order (CSV opens in Excel).</td></tr>
+<tr><td>Log Properties</td><td>Type, file, maximum size, what happens when it is full, number of events, size, dates.</td></tr>
+<tr><td>Save All Events As</td><td>The whole log as an .evtx file.</td></tr>
+<tr><td>Clear Log</td><td>Empties the log, saving it first if you want (needs administrator rights for most logs).</td></tr>
+<tr><td>Open Saved Log</td><td>Reads an .evtx file into the index under Saved Logs; it is searched like the others and
+kept whatever its age. Remove Saved Log takes it out again.</td></tr>
+</table>
+
+<h2>7. The index and privacy</h2>
+<p>The index is <code>%LOCALAPPDATA%\QuickEventSearch\index.qes</code>, with <code>settings.json</code> and
+<code>history.json</code> beside it. It lives in your own profile, readable only by you and administrators, because it
+holds what the logs hold (accounts, computer names, commands). Nothing is sent anywhere.</p>
+<p>New events arrive <b>live</b>: the program subscribes to every log it reads and adds new events within a second or
+two (the status bar shows how many logs are followed). Every 5 minutes it also looks for new logs. Events older than
+the days kept are dropped; F5 updates at once; Rebuild the index reads everything again.</p>
+
+<h2>8. Settings (Ctrl+P)</h2>
+<ul>
+<li><b>Theme:</b> System (follows Windows), Light, Dark, Gray, Black. Also in the View menu.</li>
+<li><b>Close to the notification area</b>, <b>Start hidden</b>, <b>Keep search history</b>.</li>
+<li><b>Hotkey</b> that shows the window from anywhere, e.g. <code>control+alt+E</code> (off by default).</li>
+<li><b>Columns shown:</b> Log, User, Computer, Process ID, Record, Message.</li>
+<li><b>Keep events of the last N days</b> (1–3650), <b>Rebuild the index</b>, <b>Restart as administrator</b>.</li>
+</ul>
+
+<h2>9. Keyboard shortcuts</h2>
+<table>
+<tr><th>Keys</th><th>Action</th><th>Keys</th><th>Action</th></tr>
+<tr><td>Ctrl+F</td><td>Search box</td><td>Ctrl+Shift+F</td><td>Filter Current Log</td></tr>
+<tr><td>↓ / Enter (search box)</td><td>To the list</td><td>Enter (list)</td><td>Event Properties</td></tr>
+<tr><td>Ctrl+C</td><td>Copy the event</td><td>Ctrl+Shift+C</td><td>Copy its XML</td></tr>
+<tr><td>Ctrl+I / B / M / R</td><td>Case, whole word, diacritics, regex</td><td>F1</td><td>Search syntax</td></tr>
+<tr><td>Ctrl+H</td><td>Search history</td><td>Alt+Left / Right</td><td>Back / Forward</td></tr>
+<tr><td>Ctrl+D</td><td>Add bookmark</td><td>Ctrl+Shift+B</td><td>Organize bookmarks</td></tr>
+<tr><td>Ctrl+1 … Ctrl+9</td><td>Sort by a column</td><td>Ctrl+P, Ctrl+,</td><td>Settings</td></tr>
+<tr><td>F5</td><td>Update the index</td><td>Esc</td><td>Clear the search, then hide to the tray</td></tr>
+</table>
+
+<h2>10. Search syntax reference</h2>
+<table>
+<tr><th>Syntax</th><th>Meaning</th></tr>
+<tr><td><code>a b</code> · <code>a AND b</code></td><td>Both</td></tr>
+<tr><td><code>a | b</code> · <code>a OR b</code></td><td>Either</td></tr>
+<tr><td><code>!a</code> · <code>NOT a</code></td><td>Not</td></tr>
+<tr><td><code>&lt; &gt;</code> · <code>( )</code></td><td>Grouping</td></tr>
+<tr><td><code>* ?</code></td><td>Wildcards</td></tr>
+<tr><td><code>id:</code></td><td><code>4624</code>, <code>4624;4625</code>, <code>4624-4634</code>, <code>&gt;4000</code></td></tr>
+<tr><td><code>level:</code></td><td>critical, error, warning, information, verbose, or 1–5</td></tr>
+<tr><td><code>source:</code> <code>log:</code> <code>task:</code></td><td>Source (provider), log (channel), task category</td></tr>
+<tr><td><code>msg:</code> <code>data:</code></td><td>Only in the message, only in the event data</td></tr>
+<tr><td><code>user:</code> <code>computer:</code> <code>pid:</code> <code>record:</code></td><td>Account, computer, process ID, record number</td></tr>
+<tr><td><code>date:</code></td><td><code>today</code>, <code>yesterday</code>, <code>thisweek</code>, <code>lastmonth</code>,
+<code>past3days</code>, <code>last2hours</code>, <code>2026-12-16</code>, <code>2026-12-16T14</code>,
+<code>2026-12-01..2026-12-16</code>, <code>&gt;2026-12-16T14:00</code>, month and day names</td></tr>
+<tr><td><code>case:</code> <code>ww:</code> <code>diacritics:</code> <code>regex:</code></td><td>Modifiers for one term or a group; <code>nocase:</code> and the like turn them off</td></tr>
+<tr><td><code>count:50</code></td><td>At most 50 results (the newest)</td></tr>
+</table>
+
+<h2>11. Command line (qes)</h2>
+<p><code>qes.exe</code> works on index files, for scripts and tests:</p>
+<table>
+<tr><td><code>qes index &lt;file.qes&gt; [days] [threads]</code></td><td>Builds or updates an index</td></tr>
+<tr><td><code>qes search &lt;file.qes&gt; "&lt;search&gt;" [n]</code></td><td>Searches it</td></tr>
+<tr><td><code>qes batch &lt;file.qes&gt; &lt;searches.txt&gt;</code></td><td>Times a list of searches</td></tr>
+<tr><td><code>qes stats &lt;file.qes&gt;</code></td><td>What the index holds</td></tr>
+<tr><td><code>qes props &lt;log&gt;</code></td><td>A log's properties</td></tr>
+<tr><td><code>qes export &lt;log&gt; &lt;file.evtx&gt;</code></td><td>Saves a log</td></tr>
+<tr><td><code>qes open &lt;file.qes&gt; &lt;file.evtx&gt;</code></td><td>Reads a saved log into an index</td></tr>
+<tr><td><code>qes channels [--all]</code> · <code>latest</code> · <code>message</code> · <code>xml</code></td><td>The logs and their events, read directly</td></tr>
+</table>
+
+<h2>12. Troubleshooting</h2>
+<ul>
+<li><b>“1 log(s) need administrator rights”</b>: the Security log; File › Restart as administrator.</li>
+<li><b>A search is red in the status bar</b>: its syntax is wrong; the message says where (F1 shows the syntax).</li>
+<li><b>Old events are missing</b>: the index keeps 90 days by default (Settings); a log can also be smaller than
+that (Log Properties shows its size and what happens when it is full).</li>
+<li><b>The XML of an event says it is no longer in the log</b>: the log overwrote or was cleared after it was indexed;
+the index still has its message and data.</li>
+<li><b>The index seems wrong</b>: Settings › Rebuild the index.</li>
+</ul>
+
+</body>
+</html>

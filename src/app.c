@@ -24,7 +24,8 @@
 #define TABS_CLASS  L"QuickEventSearch.Tabs"
 #define EXIT_EVENT  L"Global\\QuickEventSearch.Exit"   // setup asks running copies to exit (setup.h)
 #define IDI_APP 1
-#define UPDATE_EVERY (60 * 1000)   // ms between updates of the index (live updates wake it sooner)
+#define UPDATE_EVERY (5 * 60 * 1000)   // ms between full updates (new logs); events come live meanwhile
+#define SAVE_EVERY (5 * 60 * 1000)     // live changes are saved at most this often (the file is large)
 #define HOTKEY_ID 1
 
 enum { IDC_SEARCH = 100, IDC_FILTER, IDC_WHEN, IDC_TREE, IDC_TIMELINE, IDC_LIST, IDC_TABS, IDC_DETAIL, IDC_ACTIONS };
@@ -33,7 +34,7 @@ enum {
     CMD_SETTINGS, CMD_SETTINGS2, CMD_REBUILD, CMD_ADMIN, CMD_ADVANCED, CMD_HISTORY, CMD_BACK, CMD_FORWARD, CMD_ADD_BOOKMARK,
     CMD_ORGANIZE_BOOKMARKS, CMD_ADD_FILTER, CMD_ORGANIZE_FILTERS, CMD_PROPERTIES, CMD_SHOW, CMD_ASC, CMD_DESC,
     CMD_CLEAR_RANGE, CMD_ZOOM_RANGE, CMD_RESET_ZOOM,
-    CMD_FILTER_SOURCE, CMD_FILTER_ID, CMD_AROUND, CMD_LOG_PROPS, CMD_CLEAR_LOG, CMD_SAVE_LOG, CMD_OPEN_SAVED, CMD_EXPORT_CSV, CMD_EXPORT_XML, CMD_REMOVE_SAVED,
+    CMD_FILTER_SOURCE, CMD_FILTER_ID, CMD_AROUND, CMD_LOG_PROPS, CMD_CLEAR_LOG, CMD_SAVE_LOG, CMD_OPEN_SAVED, CMD_EXPORT_CSV, CMD_EXPORT_XML, CMD_REMOVE_SAVED, CMD_GUIDE,
     CMD_THEME = 1100, CMD_CHART = 1110, CMD_WHEN = 1120, CMD_COLUMN = 1200, CMD_SORT = 1230, CMD_FILTER = 1300, CMD_BOOKMARK = 1500, CMD_LAST = 1999,
 };
 enum { WM_APP_CHANNELS = WM_APP + 1, WM_APP_INDEX, WM_APP_SHOW, WM_APP_QUIT, WM_APP_RESULTS, WM_APP_TRAY, WM_APP_SAVED };
@@ -61,6 +62,9 @@ static SRWLOCK lock = SRWLOCK_INIT;
 static Collect collect;                       // the update running (its progress)
 static volatile LONG indexing, stop_indexing, rebuild_requested, retention_days = 90;
 static HANDLE wake_indexer;                   // F5: update now
+static HANDLE live_wake;                      // a subscribed log has new events
+static volatile LONG live_logs;               // the logs subscribed to
+static volatile LONG denied_logs;             // the logs the last full update could not read (rights)
 static wchar_t index_path[MAX_PATH];
 
 static Channel *channels; static int nchannels;   // the logs of this computer (the tree)
@@ -140,9 +144,28 @@ static void save_index(void)
     if (r) OutputDebugStringW(err);
 }
 
+// The logs the live subscriptions cover: every log of the index read without error (not the saved ones).
+static Live *start_live(void)
+{
+    AcquireSRWLockShared(&lock);
+    wchar_t **names = xmalloc((size_t)(store->nch ? store->nch : 1) * sizeof(wchar_t *));
+    int n = 0;
+    for (int c = 0; c < store->nch; c++)
+        if (!store->ch[c].saved && !store->ch[c].error[0] && store->ch[c].last_record > 0) names[n++] = wdup(store_str(store, store->ch[c].name));
+    ReleaseSRWLockShared(&lock);
+    Live *l = live_start((const wchar_t *const *)names, n, live_wake);
+    for (int i = 0; i < n; i++) xfree(names[i]);
+    xfree(names);
+    InterlockedExchange(&live_logs, live_count(l));
+    return l;
+}
+
 static DWORD WINAPI indexer(void *p)
 {
     (void)p;
+    Live *live = NULL;
+    bool full = true;
+    ULONGLONG saved_at = GetTickCount64();
     for (;;)
     {
         if (InterlockedExchange(&rebuild_requested, 0))
@@ -151,20 +174,32 @@ static DWORD WINAPI indexer(void *p)
             for (int c = 0; c < store->nch; c++) if (!store->ch[c].saved) store_remove_channel(store, c, UINT64_MAX);
             store_compact(store);
             ReleaseSRWLockExclusive(&lock);
+            full = true;
         }
-        memset(&collect, 0, sizeof(collect));
-        collect.store = store; collect.lock = &lock; collect.stop = &stop_indexing;
-        collect.since = now_filetime() - (int64_t)retention_days * 86400 * 10000000LL;
-        InterlockedExchange(&indexing, 1);
-        PostMessageW(hwnd, WM_APP_INDEX, 0, 0);
-        LONG64 before = store->gen;
-        collect_run(&collect);
-        InterlockedExchange(&indexing, 0);
-        if (stop_indexing) return 0;
-        if (store->gen != before) save_index();
-        PostMessageW(hwnd, WM_APP_INDEX, 1, 0);
-        if (WaitForSingleObject(wake_indexer, UPDATE_EVERY) == WAIT_FAILED) Sleep(UPDATE_EVERY);
-        if (stop_indexing) return 0;
+        wchar_t **changed = NULL; int nchanged = 0;
+        if (!full && live) { Sleep(300); changed = live_take(live, &nchanged); }   // a moment: the events of a burst come together
+        if (full || nchanged)
+        {
+            memset(&collect, 0, sizeof(collect));
+            collect.store = store; collect.lock = &lock; collect.stop = &stop_indexing;
+            collect.since = now_filetime() - (int64_t)retention_days * 86400 * 10000000LL;
+            if (!full) { collect.only_list = (const wchar_t *const *)changed; collect.nonly = nchanged; collect.threads = 2; }
+            InterlockedExchange(&indexing, full);
+            PostMessageW(hwnd, WM_APP_INDEX, 0, 0);
+            LONG64 before = store->gen;
+            collect_run(&collect);
+            InterlockedExchange(&indexing, 0);
+            if (full) InterlockedExchange(&denied_logs, collect.denied);
+            if (stop_indexing) { xfree(changed); live_stop(live); return 0; }
+            if (store->gen != before && (full || GetTickCount64() - saved_at > SAVE_EVERY)) { save_index(); saved_at = GetTickCount64(); }
+            PostMessageW(hwnd, WM_APP_INDEX, 1, 0);
+            if (full) { live_stop(live); live = start_live(); }   // new logs get a subscription too
+        }
+        xfree(changed);
+        HANDLE w[2] = { wake_indexer, live_wake };
+        DWORD r = WaitForMultipleObjects(2, w, FALSE, UPDATE_EVERY);
+        if (stop_indexing) { live_stop(live); return 0; }
+        full = r != WAIT_OBJECT_0 + 1;   // F5, the time, a rebuild: everything; a subscription: its logs
     }
 }
 
@@ -394,7 +429,8 @@ static void show_status(void)
     thousands(nhits, found, 32); thousands(with, logs, 32);
     wchar_t idx[200] = L"", rng[120] = L"";
     if (indexing) swprintf(idx, 200, L"  ·  indexing: %ld of %ld logs, %lld new events", collect.channels_done, collect.channels_total, (long long)collect.events_added);
-    else if (collect.denied && !is_admin()) swprintf(idx, 200, L"  ·  %ld log(s) need administrator rights (File > Restart as administrator)", collect.denied);
+    else if (denied_logs && !is_admin()) swprintf(idx, 200, L"  ·  live: %ld logs  ·  %ld log(s) need administrator rights (File > Restart as administrator)", live_logs, denied_logs);
+    else if (live_logs) swprintf(idx, 200, L"  ·  live: %ld logs", live_logs);
     if (range_hi)
     {
         wchar_t a[32], b[32]; evt_format_time(range_lo, a, 32); evt_format_time(range_hi, b, 32);
@@ -753,7 +789,7 @@ static const struct { const wchar_t *text; int cmd; } Actions[] = {
     { L"Event", 0 }, { L"Event Properties", CMD_PROPERTIES }, { L"Copy", CMD_COPY }, { L"Copy as XML", CMD_COPY_XML },
     { L"Filter by this source", CMD_FILTER_SOURCE }, { L"Filter by this event ID", CMD_FILTER_ID }, { L"Events around this one", CMD_AROUND },
     { L"Timeline", 0 }, { L"Clear the time range", CMD_CLEAR_RANGE }, { L"Show everything", CMD_RESET_ZOOM },
-    { L"QuickEventSearch", 0 }, { L"Settings…", CMD_SETTINGS }, { L"Restart as administrator", CMD_ADMIN }, { L"About", CMD_ABOUT },
+    { L"QuickEventSearch", 0 }, { L"Settings…", CMD_SETTINGS }, { L"User guide", CMD_GUIDE }, { L"Restart as administrator", CMD_ADMIN }, { L"About", CMD_ABOUT },
 };
 #define NACTIONS ((int)(sizeof(Actions) / sizeof(Actions[0])))
 
@@ -922,6 +958,7 @@ static void build_menu(void)
         wb_free(&t);
     }
 
+    item(help, CMD_GUIDE, L"&User guide (PDF)", false);
     item(help, CMD_SYNTAX, L"&Search syntax\tF1", false);
     item(help, CMD_ABOUT, L"&About QuickEventSearch", false);
 
@@ -1346,6 +1383,16 @@ static void command(int id)
     case CMD_SAVE_LOG: save_log(); menu_item = NULL; break;
     case CMD_CLEAR_LOG: clear_log(); menu_item = NULL; break;
     case CMD_OPEN_SAVED: open_saved(); break;
+    case CMD_GUIDE:
+    {
+        // installed beside the program by setup
+        wchar_t f[MAX_PATH]; GetModuleFileNameW(NULL, f, MAX_PATH);
+        wchar_t *slash = wcsrchr(f, '\\'); if (slash) slash[1] = 0;
+        wcscat_s(f, MAX_PATH, L"QuickEventSearch-User-Guide.pdf");
+        if (GetFileAttributesW(f) == INVALID_FILE_ATTRIBUTES || (INT_PTR)ShellExecuteW(hwnd, NULL, f, NULL, NULL, SW_SHOWNORMAL) <= 32)
+            MessageBoxW(hwnd, L"The user guide is installed with QuickEventSearch's setup (QuickEventSearch-User-Guide.pdf beside the program).", L"User guide", MB_ICONINFORMATION);
+        break;
+    }
     case CMD_REMOVE_SAVED: remove_saved(); menu_item = NULL; break;
     case CMD_EXPORT_CSV: export_results(false); break;
     case CMD_EXPORT_XML: export_results(true); break;
@@ -2021,6 +2068,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show)
     register_hotkey();
     search(); show_status();
     wake_indexer = CreateEventW(NULL, FALSE, FALSE, NULL);
+    live_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
     HANDLE idx = CreateThread(NULL, 0, indexer, NULL, 0, NULL);
     HACCEL accel = make_accelerators();
     HANDLE exit_event = CreateEventW(NULL, FALSE, FALSE, EXIT_EVENT);
