@@ -230,6 +230,25 @@ int main(void)
     check(range_date(L"last2hours", 10, &lo, &hi) && hi - lo >= 7200 && hi - lo <= 7202, "last2hours");
     check(!range_date(L"2026-13-01", 10, &lo, &hi), "month 13 is not a date");
 
+    // crash dumps: the kernel dump header (DUMP_HEADER64) and a user dump's signature
+    {
+        static uint8_t h[0x2000];
+        memset(h, 0, sizeof(h));
+        memcpy(h, "PAGEDU64", 8);
+        uint32_t build = 19045, code = 0x3B, type = 4; uint64_t p[4] = { 0xC0000005, 0xFFFFF80374D3A057ULL, 0xFFFFDD015963E780ULL, 0 }; int64_t t = 134097375680000000LL;
+        memcpy(h + 0x0C, &build, 4); memcpy(h + 0x38, &code, 4); memcpy(h + 0x40, p, 32); memcpy(h + 0xF98, &type, 4); memcpy(h + 0xFA8, &t, 8);
+        CrashDumpInfo d;
+        check(crash_dump_header(h, sizeof(h), &d) && d.kernel && d.bits == 64, "kernel dump header recognized");
+        check(d.code == 0x3B && d.p[1] == 0xFFFFF80374D3A057ULL && d.build == 19045 && d.dump_type == 4 && d.time == t, "kernel dump header fields");
+        memcpy(h, "MDMP", 4);
+        check(crash_dump_header(h, sizeof(h), &d) && !d.kernel, "user dump recognized");
+        memcpy(h, "ABCD", 4);
+        check(!crash_dump_header(h, sizeof(h), &d), "not a dump");
+        check(crash_bugcheck_name(0x3B) && !wcscmp(crash_bugcheck_name(0x3B), L"SYSTEM_SERVICE_EXCEPTION"), "stop code name");
+        check(crash_bugcheck_name(0x124) && !wcscmp(crash_bugcheck_name(0x124), L"WHEA_UNCORRECTABLE_ERROR"), "stop code name 0x124");
+        check(crash_bugcheck_name(0x12345) == NULL, "unknown stop code");
+    }
+
     printf("Engine tests: %d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;
 }

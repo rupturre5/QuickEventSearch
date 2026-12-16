@@ -1109,21 +1109,34 @@ void dlg_event(HWND owner, const Theme *t, int k, EventGetter get)
 
 // ------------------------------------------------------------------ a text, read-only
 
-static void t_command(int id, int code) { (void)code; if (id == IDOK || id == IDCANCEL) done = true; }
+static void (*t_button)(int k);
+#define ID_TBUTTON 900
 
-void dlg_text(HWND owner, const Theme *t, const wchar_t *title, const wchar_t *body)
+static void t_command(int id, int code)
 {
-    th = t;
-    open_window(owner, title, 640, 440);
-    HWND e = add(L"EDIT", L"", WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_READONLY | WS_TABSTOP, 10, 10, 620, 380, ID_TEXT);
+    (void)code;
+    if (id == IDOK || id == IDCANCEL) done = true;
+    else if (id >= ID_TBUTTON && id < ID_TBUTTON + 8 && t_button) t_button(id - ID_TBUTTON);
+}
+
+void dlg_text(HWND owner, const Theme *t, const wchar_t *title, const wchar_t *body) { dlg_text_ex(owner, t, title, body, NULL, 0, NULL, 640, 440); }
+
+// A text with buttons of its own (on the left of Close); a button calls on_button with its number.
+void dlg_text_ex(HWND owner, const Theme *t, const wchar_t *title, const wchar_t *body, const wchar_t *const *buttons, int nbuttons, void (*on_button)(int k), int w, int h)
+{
+    th = t; t_button = on_button;
+    open_window(owner, title, w, h);
+    for (int k = 0; k < nbuttons && k < 8; k++) button(buttons[k], 10 + k * 128, h - 38, 120, ID_TBUTTON + k);
+    HWND e = add(L"EDIT", L"", WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_READONLY | WS_TABSTOP, 10, 10, w - 20, h - 60, ID_TEXT);
     SendMessageW(e, WM_SETFONT, (WPARAM)mono_font, FALSE);
     WBuf b; wb_init(&b);
     for (const wchar_t *c = body; *c; c++) { if (*c == '\n' && (c == body || c[-1] != '\r')) wb_addc(&b, '\r'); wb_addc(&b, *c); }
     SetWindowTextW(e, b.s);
     wb_free(&b);
-    button(L"Close", 546, 402, 84, IDOK);
+    button(L"Close", w - 94, h - 38, 84, IDOK);
     on_command = t_command;
     run_modal(owner, item(IDOK));
+    t_button = NULL;
 }
 
 // ------------------------------------------------------------------ About

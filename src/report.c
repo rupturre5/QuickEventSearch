@@ -269,3 +269,100 @@ bool report_timeline(const ReportInfo *ri, const wchar_t *path, bool pdf, wchar_
     xfree(bins); xfree(src); xfree(ids); xfree(logs);
     return ok;
 }
+
+// ------------------------------------------------------------------ the crash report (M7)
+
+// The crash analysis as a PDF or a CSV: the assumption, then each finding. File names only: no path, account or
+// computer name.
+bool report_crash(const CrashReport *r, const wchar_t *path, bool pdf, wchar_t *err, int errcap)
+{
+    wchar_t made[32];
+    FILETIME now; GetSystemTimeAsFileTime(&now);
+    evt_format_time((int64_t)now.dwHighDateTime << 32 | now.dwLowDateTime, made, 32);
+    bool ok;
+    if (!pdf)
+    {
+        WBuf b; wb_init(&b);
+        wb_add(&b, L"Kind,Finding,Times,First,Last,Code,Parameters,Module,Version,Company,Description,Program,What it means,Probable cause,Confidence,Seen in\r\n");
+        for (int i = 0; i < r->n; i++)
+        {
+            const CrashFinding *x = &r->f[i];
+            wchar_t a[32], z[32], code[16] = L"", par[100] = L"", n[16];
+            evt_format_time(x->first, a, 32); evt_format_time(x->last, z, 32);
+            if (x->code) swprintf(code, 16, L"0x%08X", x->code);
+            if (x->kind == CF_BSOD) swprintf(par, 100, L"0x%llX 0x%llX 0x%llX 0x%llX", (unsigned long long)x->p[0], (unsigned long long)x->p[1], (unsigned long long)x->p[2], (unsigned long long)x->p[3]);
+            swprintf(n, 16, L"%d", x->count);
+            const wchar_t *f[16] = { crash_kind_name(x->kind), x->title, n, a, z, code, par, x->module, x->version, x->company, x->desc, x->app, x->meaning, x->cause,
+                                     crash_confidence(x->confidence), x->evidence };
+            for (int c = 0; c < 16; c++) { if (c) wb_addc(&b, ','); csv_cell(&b, f[c]); }
+            wb_add(&b, L"\r\n");
+        }
+        ok = write_utf8(path, b.s, err, errcap);
+        wb_free(&b);
+        return ok;
+    }
+    const COLORREF Ink = RGB(27, 29, 33), Dim = RGB(93, 100, 112), Band = RGB(244, 245, 247), Rule = RGB(217, 221, 227);
+    const COLORREF Conf[3] = { RGB(120, 126, 136), RGB(230, 162, 39), RGB(214, 69, 65) };
+    Pdf *p = pdf_new("QuickEventSearch crash analysis");
+    double L = pdf_left(p), R = pdf_right(p);
+    pdf_text(p, L, pdf_y(p) + 20, L"Crash analysis", 20, PDF_BOLD, RGB(20, 93, 191));
+    pdf_space(p, 30);
+    wchar_t t[1000];
+    swprintf(t, 1000, L"Made %ls with QuickEventSearch %ls", made, QES_VERSION_SHORT);
+    pdf_para(p, L, t, 9, PDF_REGULAR, Dim);
+    swprintf(t, 1000, L"What was read: %ls Crash dumps found: %d.%ls%ls", r->scope, r->dumps_found, r->dump_setting[0] ? L" Windows writes: " : L"", r->dump_setting);
+    pdf_para(p, L, t, 9, PDF_REGULAR, Dim);
+    pdf_heading(p, L"Assumption", 13);
+    pdf_para(p, L, r->summary, 10, PDF_REGULAR, Ink);
+    if (r->notes && r->notes[0]) { pdf_space(p, 4); pdf_para(p, L, r->notes, 8.5, PDF_REGULAR, Dim); }
+    if (r->n)
+    {
+        pdf_heading(p, L"Findings", 13);
+        double xs[6] = { L, L + 95, L + 330, L + 370, L + 435, R };
+        const wchar_t *hd[5] = { L"Kind", L"Finding", L"Times", L"Last", L"Confidence" };
+        pdf_row(p, xs, 5, hd, 8.5, PDF_BOLD, Band);
+        for (int i = 0; i < r->n; i++)
+        {
+            const CrashFinding *x = &r->f[i];
+            wchar_t n[16], z[32]; swprintf(n, 16, L"%d", x->count); evt_format_time(x->last, z, 32); z[10] = 0;
+            const wchar_t *cells[5] = { crash_kind_name(x->kind), x->title, n, z, crash_confidence(x->confidence) };
+            pdf_row(p, xs, 5, cells, 8.5, PDF_REGULAR, (COLORREF)-1);
+        }
+        for (int i = 0; i < r->n; i++)
+        {
+            const CrashFinding *x = &r->f[i];
+            pdf_need(p, 110);
+            pdf_space(p, 10);
+            pdf_line(p, L, pdf_y(p), R, pdf_y(p), 0.5, Rule);
+            pdf_space(p, 4);
+            pdf_para(p, L, x->title, 11, PDF_BOLD, Ink);
+            wchar_t a[32], z[32]; evt_format_time(x->first, a, 32); evt_format_time(x->last, z, 32);
+            if (x->count > 1) swprintf(t, 1000, L"%d times, %ls to %ls", x->count, a, z); else swprintf(t, 1000, L"Once, %ls", a);
+            pdf_para(p, L, t, 9, PDF_REGULAR, Dim);
+            if (x->kind == CF_BSOD && (x->p[0] || x->p[1] || x->p[2] || x->p[3]))
+            {
+                swprintf(t, 1000, L"Parameters: 0x%llX, 0x%llX, 0x%llX, 0x%llX", (unsigned long long)x->p[0], (unsigned long long)x->p[1], (unsigned long long)x->p[2], (unsigned long long)x->p[3]);
+                pdf_para(p, L, t, 8.5, PDF_MONO, Dim);
+            }
+            if (x->module[0])
+            {
+                swprintf(t, 1000, L"Module: %ls%ls%ls%ls%ls%ls%ls", x->module, x->version[0] ? L" " : L"", x->version, x->company[0] ? L", " : L"", x->company, x->desc[0] ? L", " : L"", x->desc);
+                pdf_para(p, L, t, 9, PDF_REGULAR, Ink);
+            }
+            swprintf(t, 1000, L"What it means: %ls", x->meaning);
+            pdf_para(p, L, t, 9.5, PDF_REGULAR, Ink);
+            pdf_need(p, 30);
+            pdf_rect(p, L, pdf_y(p) + 3, 3, 10, Conf[x->confidence < 0 ? 0 : x->confidence > 2 ? 2 : x->confidence]);
+            swprintf(t, 1000, L"Probable cause (%ls confidence): %ls", crash_confidence(x->confidence), x->cause);
+            pdf_para(p, L + 8, t, 9.5, PDF_REGULAR, Ink);
+            swprintf(t, 1000, L"Seen in: %ls", x->evidence);
+            pdf_para(p, L, t, 8.5, PDF_REGULAR, Dim);
+        }
+    }
+    pdf_space(p, 12);
+    pdf_para(p, L, L"This is an assumption drawn from the event logs, Windows Error Reporting and the crash dumps, not a certainty: check it before acting on it. "
+                   L"The report names files (drivers, programs) only: no path, account or computer name. The dumps were read locally and are not included.", 8, PDF_REGULAR, Dim);
+    ok = pdf_save(p, path, err, errcap);
+    pdf_free(p);
+    return ok;
+}

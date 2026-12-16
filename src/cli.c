@@ -20,7 +20,7 @@ static int usage(void)
 {
     fwprintf(stderr, L"usage: qes index <file.qes> [days] [threads] | search <file.qes> <search> [n] | batch <file.qes> <searches.txt>\n"
                      L"     | stats <file.qes> | channels [--all] | latest <log> [n] | message <log> <record> | xml <log> <record> | version\n"
-                     L"     | props <log> | export <log> <file.evtx> | open <file.qes> <file.evtx>\n");
+                     L"     | props <log> | export <log> <file.evtx> | open <file.qes> <file.evtx> | crash <file.qes> [file.dmp]\n");
     return 2;
 }
 
@@ -124,6 +124,18 @@ int wmain(int argc, wchar_t **argv)
         }
         fclose(f); store_free(s);
         return bad ? 1 : 0;
+    }
+    if (!wcscmp(cmd, L"crash") && argc >= 3)
+    {
+        // qes crash <file.qes> [dump]: the crash analysis, as text
+        Store *s = argc > 3 ? NULL : open_index(argv[2]);
+        if (argc <= 3 && !s) return 1;
+        SRWLOCK lock = SRWLOCK_INIT;
+        CrashReport *r = crash_analyze(s, &lock, argc > 3 ? argv[3] : NULL);
+        wchar_t *t = crash_text(r);
+        wprintf(L"%ls\n", t);
+        xfree(t); crash_free(r); if (s) store_free(s);
+        return 0;
     }
     if (!wcscmp(cmd, L"stats") && argc >= 3)
     {

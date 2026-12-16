@@ -139,6 +139,7 @@ void settings_load(AppSettings *s)
     s->left_w = (int)jnum(o, L"TreeWidth", 270); s->right_w = (int)jnum(o, L"ActionsWidth", 210);
     s->detail_pct = (int)jnum(o, L"EventPanePercent", 40);
     if (s->detail_pct < 10 || s->detail_pct > 80) s->detail_pct = 40;
+    s->hide_left = jbool(o, L"HideTree", false); s->hide_right = jbool(o, L"HideActions", false);
     s->timeline_h = (int)jnum(o, L"TimelineHeight", 90);
     if (s->timeline_h < 40 || s->timeline_h > 600) s->timeline_h = 90;
     s->chart = (int)jnum(o, L"TimelineChart", 0);
@@ -205,6 +206,7 @@ bool settings_save(const AppSettings *s, wchar_t *err, int errcap)
     jset(o, L"WindowWidth", jnum_new(s->win_w)); jset(o, L"WindowHeight", jnum_new(s->win_h));
     jset(o, L"Maximized", jbool_new(s->maximized));
     jset(o, L"TreeWidth", jnum_new(s->left_w)); jset(o, L"ActionsWidth", jnum_new(s->right_w)); jset(o, L"EventPanePercent", jnum_new(s->detail_pct));
+    jset(o, L"HideTree", jbool_new(s->hide_left)); jset(o, L"HideActions", jbool_new(s->hide_right));
     jset(o, L"TimelineHeight", jnum_new(s->timeline_h)); jset(o, L"TimelineChart", jnum_new(s->chart)); jset(o, L"When", jnum_new(s->when));
     jset(o, L"KeepDays", jnum_new(s->retention_days));
     jset(o, L"CloseToTray", jbool_new(s->close_to_tray)); jset(o, L"StartHidden", jbool_new(s->start_hidden));

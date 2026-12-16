@@ -34,10 +34,10 @@ enum {
     CMD_SETTINGS, CMD_SETTINGS2, CMD_REBUILD, CMD_ADMIN, CMD_ADVANCED, CMD_HISTORY, CMD_BACK, CMD_FORWARD, CMD_ADD_BOOKMARK,
     CMD_ORGANIZE_BOOKMARKS, CMD_ADD_FILTER, CMD_ORGANIZE_FILTERS, CMD_PROPERTIES, CMD_SHOW, CMD_ASC, CMD_DESC,
     CMD_CLEAR_RANGE, CMD_ZOOM_RANGE, CMD_RESET_ZOOM,
-    CMD_FILTER_SOURCE, CMD_FILTER_ID, CMD_AROUND, CMD_LOG_PROPS, CMD_CLEAR_LOG, CMD_SAVE_LOG, CMD_OPEN_SAVED, CMD_EXPORT_CSV, CMD_EXPORT_XML, CMD_REMOVE_SAVED, CMD_GUIDE, CMD_REPORT,
+    CMD_FILTER_SOURCE, CMD_FILTER_ID, CMD_AROUND, CMD_LOG_PROPS, CMD_CLEAR_LOG, CMD_SAVE_LOG, CMD_OPEN_SAVED, CMD_EXPORT_CSV, CMD_EXPORT_XML, CMD_REMOVE_SAVED, CMD_GUIDE, CMD_REPORT, CMD_CRASH, CMD_CRASH_DUMP, CMD_TOGGLE_LEFT, CMD_TOGGLE_RIGHT,
     CMD_THEME = 1100, CMD_CHART = 1110, CMD_WHEN = 1120, CMD_COLUMN = 1200, CMD_SORT = 1230, CMD_FILTER = 1300, CMD_BOOKMARK = 1500, CMD_LAST = 1999,
 };
-enum { WM_APP_CHANNELS = WM_APP + 1, WM_APP_INDEX, WM_APP_SHOW, WM_APP_QUIT, WM_APP_RESULTS, WM_APP_TRAY, WM_APP_SAVED };
+enum { WM_APP_CHANNELS = WM_APP + 1, WM_APP_INDEX, WM_APP_SHOW, WM_APP_QUIT, WM_APP_RESULTS, WM_APP_TRAY, WM_APP_SAVED, WM_APP_CRASH };
 enum { TIMER_POLL = 1, TIMER_COMMIT };
 enum { SPLIT_NONE = -1, SPLIT_LEFT, SPLIT_RIGHT, SPLIT_TIMELINE, SPLIT_DETAIL, SPLIT_COUNT };
 
@@ -789,6 +789,7 @@ static const struct { const wchar_t *text; int cmd; } Actions[] = {
     { L"Event", 0 }, { L"Event Properties", CMD_PROPERTIES }, { L"Copy", CMD_COPY }, { L"Copy as XML", CMD_COPY_XML },
     { L"Filter by this source", CMD_FILTER_SOURCE }, { L"Filter by this event ID", CMD_FILTER_ID }, { L"Events around this one", CMD_AROUND },
     { L"Timeline", 0 }, { L"Clear the time range", CMD_CLEAR_RANGE }, { L"Show everything", CMD_RESET_ZOOM }, { L"Timeline report…", CMD_REPORT },
+    { L"Crashes", 0 }, { L"Analyze crashes…", CMD_CRASH }, { L"Analyze a dump file…", CMD_CRASH_DUMP },
     { L"QuickEventSearch", 0 }, { L"Settings…", CMD_SETTINGS }, { L"User guide", CMD_GUIDE }, { L"Restart as administrator", CMD_ADMIN }, { L"About", CMD_ABOUT },
 };
 #define NACTIONS ((int)(sizeof(Actions) / sizeof(Actions[0])))
@@ -920,6 +921,8 @@ static void build_menu(void)
     AppendMenuW(chartm, MF_SEPARATOR, 0, NULL);
     item(chartm, CMD_REPORT, L"Timeline &report (PDF, CSV)…", false);
     AppendMenuW(view, MF_POPUP, (UINT_PTR)chartm, L"&Timeline");
+    item(view, CMD_TOGGLE_LEFT, L"Log &tree\tCtrl+Alt+Left", !S.hide_left);
+    item(view, CMD_TOGGLE_RIGHT, L"&Actions pane\tCtrl+Alt+Right", !S.hide_right);
     AppendMenuW(view, MF_SEPARATOR, 0, NULL);
     static const wchar_t *const Themes[] = { L"System theme", L"Light", L"Dark", L"Gray", L"Black" };
     for (int k = 0; k < 5; k++) item(view, CMD_THEME + k, Themes[k], S.theme == k);
@@ -969,6 +972,12 @@ static void build_menu(void)
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"&View");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)srch, L"&Search");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)bm, L"&Bookmarks");
+    HMENU tools = CreatePopupMenu();
+    item(tools, CMD_CRASH, L"&Analyze crashes…\tCtrl+Shift+A", false);
+    item(tools, CMD_CRASH_DUMP, L"Analyze a &dump file…", false);
+    AppendMenuW(tools, MF_SEPARATOR, 0, NULL);
+    item(tools, CMD_REPORT, L"&Timeline report (PDF, CSV)…", false);
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)tools, L"&Tools");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)help, L"&Help");
     SetMenu(hwnd, bar);
     if (old) DestroyMenu(old);
@@ -998,7 +1007,7 @@ static HACCEL make_accelerators(void)
         { FCONTROL | FSHIFT | FVIRTKEY, 'C', CMD_COPY_XML }, { FVIRTKEY, VK_F5, CMD_REFRESH }, { FCONTROL | FVIRTKEY, 'F', CMD_FIND },
         { FCONTROL | FVIRTKEY, 'I', CMD_CASE }, { FCONTROL | FVIRTKEY, 'B', CMD_WW },
         { FCONTROL | FVIRTKEY, 'M', CMD_DIA }, { FCONTROL | FVIRTKEY, 'R', CMD_REGEX },
-        { FCONTROL | FSHIFT | FVIRTKEY, 'F', CMD_ADVANCED }, { FCONTROL | FVIRTKEY, 'H', CMD_HISTORY },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'F', CMD_ADVANCED }, { FCONTROL | FSHIFT | FVIRTKEY, 'A', CMD_CRASH }, { FCONTROL | FALT | FVIRTKEY, VK_LEFT, CMD_TOGGLE_LEFT }, { FCONTROL | FALT | FVIRTKEY, VK_RIGHT, CMD_TOGGLE_RIGHT }, { FCONTROL | FVIRTKEY, 'H', CMD_HISTORY },
         { FALT | FVIRTKEY, VK_LEFT, CMD_BACK }, { FALT | FVIRTKEY, VK_RIGHT, CMD_FORWARD },
         { FCONTROL | FVIRTKEY, 'D', CMD_ADD_BOOKMARK }, { FCONTROL | FSHIFT | FVIRTKEY, 'B', CMD_ORGANIZE_BOOKMARKS },
         { FVIRTKEY, VK_F1, CMD_SYNTAX },
@@ -1311,6 +1320,61 @@ static void open_saved(void)
     if (t) CloseHandle(t); else xfree(j);
 }
 
+// ------------------------------------------------------------------ crash analysis (crash.c)
+
+static volatile LONG crash_running;
+static CrashReport *crash_shown;
+
+static DWORD WINAPI crash_thread(void *p)
+{
+    wchar_t *dump = p;
+    CrashReport *r = crash_analyze(store, &lock, dump);
+    xfree(dump);
+    if (!PostMessageW(hwnd, WM_APP_CRASH, 0, (LPARAM)r)) crash_free(r);
+    return 0;
+}
+
+static void analyze_crashes(bool one_dump)
+{
+    if (crash_running) { status(L"The crash analysis is running…"); return; }
+    wchar_t *dump = NULL;
+    if (one_dump)
+    {
+        wchar_t path[MAX_PATH];
+        if (!file_dialog(false, L"Crash dumps (*.dmp;*.mdmp;*.hdmp)\0*.dmp;*.mdmp;*.hdmp\0All files\0*.*\0", L"dmp", NULL, path)) return;
+        dump = wdup(path);
+    }
+    InterlockedExchange(&crash_running, 1);
+    status(one_dump ? L"Analyzing the dump…" : L"Analyzing crashes: the events, Windows Error Reporting's reports and the crash dumps…");
+    HANDLE t = CreateThread(NULL, 0, crash_thread, dump, 0, NULL);
+    if (t) CloseHandle(t); else { xfree(dump); InterlockedExchange(&crash_running, 0); }
+}
+
+
+static void crash_button(int k)
+{
+    if (k == 2) { set_search(L"bsod: | crash: | source:WHEA-Logger"); commit_search(); return; }
+    wchar_t path[MAX_PATH], err[400];
+    bool pdf = k == 0;
+    if (!file_dialog(true, pdf ? L"PDF report (*.pdf)\0*.pdf\0" : L"CSV report (*.csv)\0*.csv\0", pdf ? L"pdf" : L"csv", pdf ? L"crash-report.pdf" : L"crash-report.csv", path)) return;
+    if (report_crash(crash_shown, path, pdf, err, 400)) status(L"The crash report was saved in %ls", path);
+    else MessageBoxW(hwnd, err, L"QuickEventSearch", MB_ICONWARNING);
+}
+
+static void show_crashes(CrashReport *r)
+{
+    InterlockedExchange(&crash_running, 0);
+    status(L"Crash analysis: %d finding(s).", r->n);
+    wchar_t *text = crash_text(r);
+    crash_shown = r;
+    Theme t = theme_now();
+    static const wchar_t *const Buttons[] = { L"Save as PDF…", L"Save as CSV…", L"Show the events" };
+    dlg_text_ex(hwnd, &t, L"Crash analysis", text, Buttons, 3, crash_button, 820, 600);
+    crash_shown = NULL;
+    xfree(text);
+    crash_free(r);
+}
+
 static void layout(void);
 
 static void command(int id)
@@ -1408,6 +1472,12 @@ static void command(int id)
     case CMD_CLEAR_LOG: clear_log(); menu_item = NULL; break;
     case CMD_OPEN_SAVED: open_saved(); break;
     case CMD_REPORT: timeline_report(); break;
+    case CMD_CRASH: analyze_crashes(false); break;
+    case CMD_TOGGLE_LEFT: case CMD_TOGGLE_RIGHT:
+        if (id == CMD_TOGGLE_LEFT) S.hide_left = !S.hide_left; else S.hide_right = !S.hide_right;
+        layout(); build_menu(); save_settings();
+        break;
+    case CMD_CRASH_DUMP: analyze_crashes(true); break;
     case CMD_GUIDE:
     {
         // installed beside the program by setup
@@ -1510,6 +1580,8 @@ static void make_font(void)
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+static RECT arrow_left, arrow_right;   // the arrows that hide and show the tree and the Actions pane
+
 static void layout(void)
 {
     RECT rc; GetClientRect(hwnd, &rc);
@@ -1517,13 +1589,20 @@ static void layout(void)
     status_rect = (RECT){ 0, H, W, rc.bottom };
     int left = clampi(D(S.left_w), D(120), W / 2), right = clampi(D(S.right_w), D(120), W / 3);
     if (W - left - right - 2 * g < D(300)) { left = D(120); right = D(120); }
+    if (S.hide_left) left = -g;     // hidden: the centre starts at the window's edge
+    if (S.hide_right) right = -g;
     int cx = left + g, cw = W - left - right - 2 * g;
-    int sh = D(26), fw = D(170), ww = D(110);
-    MoveWindow(hsearch, cx, g, cw - fw - ww - 2 * g, sh, TRUE);
-    MoveWindow(hfilter, cx + cw - fw - ww - g, g, fw, D(400), TRUE);
-    MoveWindow(hwhen, cx + cw - ww, g, ww, D(400), TRUE);
-    MoveWindow(htree, 0, 0, left, H, TRUE);
-    MoveWindow(hactions, W - right, 0, right, H, TRUE);
+    int sh = D(26), fw = D(170), ww = D(110), aw = D(20);
+    arrow_left = (RECT){ cx, g, cx + aw, g + sh };
+    arrow_right = (RECT){ cx + cw - aw, g, cx + cw, g + sh };
+    int sx = cx + aw + g, sw = cw - 2 * aw - 2 * g;   // the search row between the arrows
+    MoveWindow(hsearch, sx, g, sw - fw - ww - 2 * g, sh, TRUE);
+    MoveWindow(hfilter, sx + sw - fw - ww - g, g, fw, D(400), TRUE);
+    MoveWindow(hwhen, sx + sw - ww, g, ww, D(400), TRUE);
+    ShowWindow(htree, S.hide_left ? SW_HIDE : SW_SHOW);
+    ShowWindow(hactions, S.hide_right ? SW_HIDE : SW_SHOW);
+    if (!S.hide_left) MoveWindow(htree, 0, 0, left, H, TRUE);
+    if (!S.hide_right) MoveWindow(hactions, W - right, 0, right, H, TRUE);
     int y = g + sh + g, rest = H - y;
     int tl = clampi(D(S.timeline_h), D(40), rest / 2);
     MoveWindow(htimeline, cx, y, cw, tl, TRUE);
@@ -1537,8 +1616,8 @@ static void layout(void)
     y += lh + g;
     MoveWindow(htabs, cx, y, cw, th, TRUE);
     MoveWindow(hdetail, cx, y + th, cw, H - y - th, TRUE);
-    splits[SPLIT_LEFT] = (RECT){ left, 0, left + g, H };
-    splits[SPLIT_RIGHT] = (RECT){ W - right - g, 0, W - right, H };
+    splits[SPLIT_LEFT] = S.hide_left ? (RECT){ 0 } : (RECT){ left, 0, left + g, H };
+    splits[SPLIT_RIGHT] = S.hide_right ? (RECT){ 0 } : (RECT){ W - right - g, 0, W - right, H };
     InvalidateRect(hwnd, NULL, TRUE);
 }
 
@@ -1778,6 +1857,23 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     {
         PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
         FillRect(dc, &status_rect, bg_brush);
+        {
+            // the arrows: ◀ hides the tree (▶ shows it again); ▶ hides the Actions pane (◀ shows it)
+            HBRUSH lb2 = CreateSolidBrush(line_color);
+            HGDIOBJ of2 = SelectObject(dc, font);
+            SetBkMode(dc, TRANSPARENT); SetTextColor(dc, dim);
+            const RECT *r[2] = { &arrow_left, &arrow_right };
+            const wchar_t *glyph[2] = { S.hide_left ? L"\u25B6" : L"\u25C0", S.hide_right ? L"\u25C0" : L"\u25B6" };
+            for (int k = 0; k < 2; k++)
+            {
+                FillRect(dc, r[k], bg_brush);
+                FrameRect(dc, r[k], lb2);
+                RECT t = *r[k];
+                DrawTextW(dc, glyph[k], -1, &t, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            }
+            SelectObject(dc, of2);
+            DeleteObject(lb2);
+        }
         RECT l = { status_rect.left, status_rect.top, status_rect.right, status_rect.top + 1 };
         HBRUSH lb = CreateSolidBrush(line_color); FillRect(dc, &l, lb); DeleteObject(lb);
         HGDIOBJ of = SelectObject(dc, font);
@@ -1807,6 +1903,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (LOWORD(lp) == HTCLIENT && (HWND)wp == h)
         {
             POINT p; GetCursorPos(&p); ScreenToClient(h, &p);
+            if (PtInRect(&arrow_left, p) || PtInRect(&arrow_right, p)) { SetCursor(LoadCursorW(NULL, IDC_HAND)); return TRUE; }
             int s = dragging != SPLIT_NONE ? dragging : split_at(p);
             if (s != SPLIT_NONE) { SetCursor(LoadCursorW(NULL, s == SPLIT_LEFT || s == SPLIT_RIGHT ? IDC_SIZEWE : IDC_SIZENS)); return TRUE; }
         }
@@ -1814,6 +1911,8 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN:
     {
         POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        if (PtInRect(&arrow_left, p)) { command(CMD_TOGGLE_LEFT); return 0; }
+        if (PtInRect(&arrow_right, p)) { command(CMD_TOGGLE_RIGHT); return 0; }
         dragging = split_at(p);
         if (dragging != SPLIT_NONE) SetCapture(h);
         return 0;
@@ -1853,6 +1952,10 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_APP_INDEX: refresh_results(); return 0;
     case WM_APP_RESULTS: take_results((Result *)lp); return 0;
+    case WM_APP_CRASH:
+        if (dlg_busy()) { crash_free((CrashReport *)lp); InterlockedExchange(&crash_running, 0); status(L"Close the open window, then analyze the crashes again."); return 0; }
+        show_crashes((CrashReport *)lp);
+        return 0;
     case WM_APP_SAVED:
     {
         OpenJob *j = (OpenJob *)lp;
@@ -2043,8 +2146,15 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show)
     (void)prev;
     inst = hi;
     if (cmd && wcsstr(cmd, L"--self-test")) return self_test();
-    // one instance: a second start shows the running one
-    instance_mutex = CreateMutexW(NULL, TRUE, L"Local\\QuickEventSearch.Instance");
+    // one instance per data folder: a second start shows the running one (QUICKEVENTSEARCH_HOME: another folder, another instance)
+    wchar_t mutex_name[80] = L"Local\\QuickEventSearch.Instance";
+    if (GetEnvironmentVariableW(L"QUICKEVENTSEARCH_HOME", NULL, 0))
+    {
+        uint32_t hsh = 2166136261u;
+        for (const wchar_t *c = data_dir(); *c; c++) hsh = (hsh ^ (uint32_t)towlower(*c)) * 16777619u;
+        swprintf(mutex_name, 80, L"Local\\QuickEventSearch.Instance.%08x", hsh);
+    }
+    instance_mutex = CreateMutexW(NULL, TRUE, mutex_name);
     if (GetLastError() == ERROR_ALREADY_EXISTS)
     {
         HWND other = FindWindowW(CLASS_NAME, NULL);

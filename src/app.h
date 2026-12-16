@@ -44,6 +44,7 @@ typedef struct {
     int win_x, win_y, win_w, win_h;         // 96-dpi; x -1: centred
     bool maximized;
     int left_w, right_w, detail_pct;        // the panes: tree and Actions widths (96-dpi), the event pane's share (%)
+    bool hide_left, hide_right;             // the tree, the Actions pane hidden (the arrows by the search box)
     int timeline_h;                         // the timeline's height (96-dpi)
     int chart;                              // the timeline's chart: 0 stacked bars, 1 lines, 2 area, 3 heat map
     int when;                               // the time window searched: 0 all, last hour, 4 hours, day, week, year
@@ -96,6 +97,7 @@ void dlg_event(HWND owner, const Theme *t, int k, EventGetter get);
 
 // A text shown read-only (log properties).
 void dlg_text(HWND owner, const Theme *t, const wchar_t *title, const wchar_t *text);
+void dlg_text_ex(HWND owner, const Theme *t, const wchar_t *title, const wchar_t *text, const wchar_t *const *buttons, int nbuttons, void (*on_button)(int k), int w, int h);
 
 // ------------------------------------------------------------------ the timeline (timeline.c)
 
@@ -136,3 +138,4 @@ bool write_utf8(const wchar_t *path, const wchar_t *text, wchar_t *err, int errc
 
 typedef struct { const Store *store; const int *hits; int nhits; const wchar_t *search, *filter, *when, *range; } ReportInfo;
 bool report_timeline(const ReportInfo *ri, const wchar_t *path, bool pdf, wchar_t *err, int errcap);   // the store read-locked
+bool report_crash(const CrashReport *r, const wchar_t *path, bool pdf, wchar_t *err, int errcap);

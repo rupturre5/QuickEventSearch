@@ -209,3 +209,32 @@ void results_sort(int *hits, int n, const Store *s, int column, bool desc);
 // %LOCALAPPDATA%\QuickEventSearch (created): the index holds what the logs hold, Security too, so it stays in the
 // user's own profile. QUICKEVENTSEARCH_HOME, when set, is used instead.
 const wchar_t *data_dir(void);
+
+// ------------------------------------------------------------------ crash analysis (crash.c)
+
+typedef struct { bool kernel; int bits; uint32_t code, build, dump_type; uint64_t p[4]; int64_t time; } CrashDumpInfo;
+bool crash_dump_header(const uint8_t *h, size_t n, CrashDumpInfo *d);   // a kernel dump header ("PAGEDU64") or "MDMP"
+const wchar_t *crash_bugcheck_name(uint32_t code);
+
+enum { CF_BSOD, CF_STOP, CF_GPU, CF_HARDWARE, CF_DISK, CF_DUMPFAIL, CF_APP, CF_HANG };
+typedef struct { wchar_t name[96], path[MAX_PATH]; uint32_t code; int count; } CrashModule;
+typedef struct {
+    int kind, count, confidence;            // confidence: 0 low, 1 medium, 2 high
+    int64_t first, last;                    // FILETIME, UTC
+    uint32_t code; uint64_t p[4];           // stop code and parameters, or a program's error code
+    wchar_t title[160], app[96], app_company[96], module[96], company[96], desc[128], version[48], detail[160];
+    wchar_t meaning[400], cause[700], evidence[300];
+    int addr_hit, dumps, power_button; bool codes_differ, fatal;
+    CrashModule mods[8]; int nmods;         // a program's crashes: the modules and codes
+} CrashFinding;
+typedef struct {
+    CrashFinding *f; int n;                 // the most serious first
+    wchar_t *summary, *notes;               // the assumption; what could not be read
+    wchar_t scope[200], dump_setting[80];
+    int64_t since; int dumps_found;
+} CrashReport;
+CrashReport *crash_analyze(Store *s, SRWLOCK *lock, const wchar_t *only_dump);   // only_dump: that dump alone (s may be NULL)
+wchar_t *crash_text(const CrashReport *r);
+const wchar_t *crash_confidence(int c);
+const wchar_t *crash_kind_name(int kind);
+void crash_free(CrashReport *r);

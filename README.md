@@ -8,7 +8,7 @@ linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.1.0
+## Status: 1.2.0
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -33,6 +33,15 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   path, maximum size, what happens when full, events, size, dates), Save All Events As (.evtx), Clear Log (saving it
   first if you want); Open Saved Log (.evtx: read into the index under Saved Logs, searchable like the others, kept
   whatever its age) and Remove Saved Log; the events found saved as CSV (UTF-8, opens in Excel) or XML.
+- **Crash analysis (M7):** Tools > Analyze crashes (Ctrl+Shift+A) or Analyze a dump file: stop errors with their
+  meaning and, from the dump, the driver at fault (maker, version); unexpected shutdowns (power, freeze, power
+  button); graphics driver recoveries; hardware (WHEA) and disk errors; program crashes and hangs grouped by program.
+  Each with a probable cause and a confidence; reports as PDF or CSV (file names only: no path, account or computer).
+  Sources: the indexed events, Windows Error Reporting's Report.wer files, crash dumps (the kernel dump header; Windows'
+  dbgeng.dll for modules and stacks, no symbols, no network) and Microsoft's bug check code reference. Built from
+  public formats and documentation only. `qes crash <file.qes> [file.dmp]` prints the analysis.
+- **Panes:** the arrows at both ends of the search row hide or show the log tree and the Actions pane
+  (View menu, Ctrl+Alt+Left / Right).
 - **Timeline report (M6):** right-click the timeline (or View > Timeline, or Actions): a PDF (the chart, the busiest
   periods, the day × hour heat map, the top sources, event IDs and logs) or a CSV (every bin, the heat map, every source,
   ID and log) of the events found. Counts only: no message, account or computer name. The PDF is written by
@@ -61,7 +70,7 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
 | M4 | Event Viewer's actions: Event Properties, filter by source / ID, events around this one, log properties, clear, save as .evtx, open saved logs, CSV / XML (0.5.0, done) |
 | M5 | Live updates, the user guide, release 1.0 (1.0.0, done) |
 | M6 | Timeline report on demand (PDF, CSV) (1.1.0, done) |
-| M7 | Crash analysis on demand: Windows crash dumps, WER reports and crash events, a probable cause, a report (PDF, CSV) |
+| M7 | Crash analysis on demand: Windows crash dumps, WER reports and crash events, a probable cause, a report (PDF, CSV) (1.2.0, done) |
 
 ## Building
 
