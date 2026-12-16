@@ -253,19 +253,22 @@ int err_find(const wchar_t *query, int *out, int cap)
         // each number: every family that has it; an HRESULT of FACILITY_WIN32 also its system error code, and back
         bool hex_small = true;
         for (int k = 0; k < nt; k++) hex_small &= num[k] < 0x10000 && (wcschr(tok[k], 'x') || wcschr(tok[k], 'X'));
+        // the codes equal to the number first, then the ones it stands for (0x80070005 → system error 5, and back)
+        for (int exact = 1; exact >= 0; exact--)
         for (int pass = 0; pass < ERR_KINDS; pass++)
         for (int i = 0; i < NERRCODES && found < cap; i++)
         {
             if (family_rank(ErrCodes[i].kind, hex_small) != pass) continue;
             const ErrCode *e = &ErrCodes[i];
+            bool same = false, derived = false;
             for (int k = 0; k < nt; k++)
             {
                 uint32_t v = num[k];
-                bool hit = e->code == v
-                        || (e->kind == ERR_WIN32 && (v & 0xFFFF0000u) == 0x80070000u && e->code == (v & 0xFFFF))
+                same |= e->code == v;
+                derived |= (e->kind == ERR_WIN32 && (v & 0xFFFF0000u) == 0x80070000u && e->code == (v & 0xFFFF))
                         || (e->kind == ERR_HRESULT && v < 0x10000 && v && e->code == (0x80070000u | v));
-                if (hit) { out[found++] = i; break; }
             }
+            if (exact ? same : derived && !same) out[found++] = i;   // each code once
         }
         return found;
     }

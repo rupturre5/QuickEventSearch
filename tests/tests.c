@@ -77,6 +77,8 @@ int main(void)
     expect(s, L"4625", 1);                       // a number is also an event ID
     expect(s, L"id:41", 1);
     expect(s, L"id:4624-4634", 1);
+    expect(s, L"id:4634-4624", -1);                         // a reversed range is an error, not "nothing found"
+    expect(s, L"date:2026-12-04..2026-12-02", -1);
     expect(s, L"id:41;6005;7000", 3);
     expect(s, L"id:>5000", 3);
     expect(s, L"level:error", 2);
@@ -318,6 +320,8 @@ int main(void)
         n = err_find(L"-2147024891", hits, 64);
         win = false; for (int k = 0; k < n; k++) win |= !strcmp(err_get(hits[k])->name, "ERROR_ACCESS_DENIED");
         check(win, "a negative HRESULT finds its system error code");
+        n = err_find(L"0x80070005", hits, 64);
+        check(n >= 2 && !strcmp(err_get(hits[0])->name, "E_ACCESSDENIED"), "the code equal to the number comes first, then the one it stands for");
         n = err_find(L"0xC0000005", hits, 64);
         bool av = false; for (int k = 0; k < n; k++) av |= !strcmp(err_get(hits[k])->name, "STATUS_ACCESS_VIOLATION");
         check(av, "0xC0000005 is STATUS_ACCESS_VIOLATION");

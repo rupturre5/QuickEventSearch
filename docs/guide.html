@@ -99,7 +99,9 @@ to 65535 also finds that event ID.</p>
 <tr><td><code>source:kernel-power id:41</code></td><td>Unexpected shutdowns</td></tr>
 <tr><td><code>log:security id:4625 date:past7days</code></td><td>Failed sign-ins of the last week</td></tr>
 <tr><td><code>crash:</code></td><td>The Application crashes filter, as a macro</td></tr>
-<tr><td><code>regex:"fail(ed|ure)"</code></td><td>A regular expression</td></tr>
+<tr><td><code>regex:"fail(ed|ure)"</code></td><td>A regular expression: <code>. * + ? {n,m} [ ] [^ ] ( ) | ^ $</code>; the escapes
+<code>\d \w \s</code> (and <code>\D \W \S</code>, not inside <code>[ ]</code>), <code>\b \B</code>, <code>\n \t \r \f \v \0</code>, and
+<code>\</code> before a symbol (<code>\. \( \\</code>). Others, such as <code>\p{L}</code>, <code>\x41</code> or <code>[:alpha:]</code>, are reported as errors.</td></tr>
 </table>
 <p>The Search menu has the options Match case (Ctrl+I), Match whole word (Ctrl+B), Match diacritics (Ctrl+M) and
 Enable regex (Ctrl+R). With Enable regex each word of the search is a regular expression, and the search language
@@ -142,7 +144,7 @@ passed on.</li>
 <h2>6. Working with events and logs</h2>
 <table>
 <tr><th>Action</th><th>What it does</th></tr>
-<tr><td>Event Properties (Enter)</td><td>The event in a window of its own, General and Details, with Previous and Next.</td></tr>
+<tr><td>Event Properties (Enter)</td><td>The event in a window of its own, General and Details, with Previous and Next (Ctrl+↑ and Ctrl+↓).</td></tr>
 <tr><td>Copy / Copy as XML</td><td>Ctrl+C, Ctrl+Shift+C.</td></tr>
 <tr><td>Filter by this source / event ID</td><td>Searches for the selected event's source (and ID).</td></tr>
 <tr><td>Look up its error codes (Ctrl+Shift+L)</td><td>The codes written in the event (0x numbers, and numbers after
@@ -285,7 +287,7 @@ incomplete. Narrowing with a field or the log tree first makes any search quicke
 <tr><td><code>qes version</code></td><td>The program's version</td></tr>
 </table>
 <p>Exit codes: <b>0</b> done; <b>1</b> an error, with the reason on the error output (a bad search, a log that does
-not exist, an event the log no longer has, a missing file, a regular expression too costly to finish); <b>2</b> wrong
+not exist, an error code <code>qes err</code> does not know, an event the log no longer has, a missing file, a regular expression too costly to finish); <b>2</b> wrong
 arguments (the usage is printed).</p>
 
 <h2>12. Troubleshooting</h2>

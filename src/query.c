@@ -272,6 +272,13 @@ static Node *num_node(Parser *p, int num, const wchar_t *v, const wchar_t *field
     }
     else ok = range_number(lv, (int)wcslen(lv), &n->lo, &n->hi);
     xfree(lv);
+    if (ok && n->lo >= n->hi)
+    {
+        // 5-1 or 2026-12-16..2026-01-01: an empty range is a mistake, not "nothing found"
+        wchar_t what[300]; swprintf(what, 300, L"%ls:%ls", field, v);
+        fail(p, L"The range is reversed (the end is before the start): %ls", what);
+        return n;
+    }
     if (!ok)
     {
         wchar_t what[300]; swprintf(what, 300, L"%ls:%ls", field, v);

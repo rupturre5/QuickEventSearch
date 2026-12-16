@@ -29,6 +29,7 @@ static const Theme *th;
 static HWND dlg;
 static bool done, loading;
 static void (*on_command)(int id, int code);
+static bool step_keys;   // Ctrl+Up / Ctrl+Down press the dialog's Previous / Next buttons (Event Properties)
 static LRESULT (*on_notify)(NMHDR *n);
 static HFONT bold_font, mono_font;
 
@@ -169,7 +170,13 @@ static void run_modal(HWND owner, HWND focus)
     SetFocus(focus ? focus : dlg);
     MSG m;
     while (!done && GetMessageW(&m, NULL, 0, 0) > 0)
+    {
+        if (step_keys && m.message == WM_KEYDOWN && (m.wParam == VK_UP || m.wParam == VK_DOWN) && GetKeyState(VK_CONTROL) < 0
+            && (m.hwnd == dlg || IsChild(dlg, m.hwnd)))
+        { if (on_command) on_command(m.wParam == VK_UP ? ID_PREV : ID_NEXT, BN_CLICKED); continue; }
         if (!IsDialogMessageW(dlg, &m)) { TranslateMessage(&m); DispatchMessageW(&m); }
+    }
+    step_keys = false;
     if (!done) PostQuitMessage(0);   // WM_QUIT arrived: the app is ending
     EnableWindow(owner, TRUE);
     DestroyWindow(dlg);
@@ -325,7 +332,10 @@ static void f_store(void)
     if (q && x->macro[0])
     {
         // a macro name the search language takes for something else, or one an earlier filter already has
-        if (query_is_field(x->macro)) swprintf(err, 300, L"%ls: is a search field, so this macro would never be used; pick another name", x->macro), q = (query_free(q), NULL);
+        bool plain = true;
+        for (const wchar_t *c = x->macro; *c && plain; c++) plain = iswalnum(*c) || *c == '_' || *c == '-';
+        if (!plain) swprintf(err, 300, L"A macro is one word of letters, digits, - or _ (no spaces or :)"), q = (query_free(q), NULL);
+        else if (query_is_field(x->macro)) swprintf(err, 300, L"%ls: is a search field, so this macro would never be used; pick another name", x->macro), q = (query_free(q), NULL);
         else for (int j = 0; j < i; j++)
             if (wf[j].macro && !_wcsicmp(wf[j].macro, x->macro))
             { swprintf(err, 300, L"%ls: is already the macro of \"%ls\" (higher in the list), which wins", x->macro, wf[j].name); q = (query_free(q), NULL); break; }
@@ -345,6 +355,19 @@ static void f_ok(void)
             MessageBoxW(dlg, L"This filter has a search but no name. Give it a name, or clear its search to drop it.", L"Organize filters", MB_OK | MB_ICONWARNING);
             return;
         }
+    // a filter whose search or macro is in error (red) is not saved as it is
+    int was = f_cur;
+    for (int i = 0; i < nwf; i++)
+    {
+        if (blank(wf[i].name)) continue;
+        list_select(i); f_load(); f_store();
+        if (GetWindowTextLengthW(item(ID_ERR)) > 0)
+        {
+            MessageBoxW(dlg, L"This filter has a problem (in red). Correct it, or delete the filter.", L"Organize filters", MB_OK | MB_ICONWARNING);
+            return;
+        }
+    }
+    if (was >= 0 && was < nwf) { list_select(was); f_load(); f_store(); }
     for (int i = nwf - 1; i >= 0; i--) if (blank(wf[i].name)) f_drop(i);
     if (nwf == 0) f_defaults();
     const wchar_t *active = fs->filter >= 0 && fs->filter < fs->nfilters ? fs->filters[fs->filter].name : L"";
@@ -733,7 +756,7 @@ static const wchar_t *const Syntax[][2] = {
     { L"#Lists and modifiers" }, { L"a;b;c", L"Any of them: id:41;6008  source:disk;ntfs" },
     { L"case: nocase:", L"Match case" }, { L"ww: noww:", L"Match whole words" }, { L"diacritics:", L"Match diacritical marks" },
     { L"regex:", L"A regular expression: regex:\"fail(ed|ure)\"" },
-    { L"regex escapes", L"\\d \\w \\s (and \\D \\W \\S), \\b \\B, \\n \\t \\r, \\ before a symbol; others (\\p{L}, \\x41, [:alpha:]) are errors" }, { L"case:<a b>", L"A modifier applies to a whole group" },
+    { L"regex escapes", L"\\d \\w \\s (and \\D \\W \\S, not inside [ ]), \\b \\B, \\n \\t \\r \\f \\v \\0, \\ before a symbol; others (\\p{L}, \\x41, [:alpha:]) are errors" }, { L"case:<a b>", L"A modifier applies to a whole group" },
     { L"count:<n>", L"At most n results" },
     { L"#Fast searches" }, { L"id: level: source: log: date:", L"Fields of their own: instant, whatever the size of the index" },
     { L"words, phrases, wildcards", L"Searched in the text on every core of the processor" },
@@ -1034,6 +1057,8 @@ static void s_command(int id, int code)
 {
     (void)code;
     if (id == IDCANCEL) { done = true; return; }
+    if (id == ID_REBUILD && MessageBoxW(dlg, L"Save these settings and read every log again from the start? The index is searchable meanwhile.",
+                                        L"Rebuild the index", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;   // as File > Rebuild asks
     if (id == ID_REBUILD || id == ID_ADMIN) { s_action = id == ID_REBUILD ? 1 : 2; }
     if (id != IDOK && id != ID_REBUILD && id != ID_ADMIN) return;
     AppSettings w = *ss;
@@ -1193,11 +1218,12 @@ void dlg_event(HWND owner, const Theme *t, int k, EventGetter get)
     if (t->dark) { SetWindowTheme(tabs, L"", L""); SetWindowSubclass(tabs, dark_tabs, 0, 0); }
     HWND text = add(L"EDIT", L"", WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_READONLY | WS_TABSTOP, 18, 40, 684, 438, ID_TEXT);   // wraps long lines
     SetWindowPos(text, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-    button(L"Previous (↑)", 10, 500, 110, ID_PREV); button(L"Next (↓)", 128, 500, 110, ID_NEXT);
-    button(L"Copy", 246, 500, 90, ID_COPY);
+    button(L"Previous (Ctrl+↑)", 10, 500, 130, ID_PREV); button(L"Next (Ctrl+↓)", 148, 500, 130, ID_NEXT);
+    button(L"Copy", 286, 500, 90, ID_COPY);
     button(L"Close", 620, 500, 90, IDCANCEL);
     on_command = e_command; on_notify = e_notify;
     if (!e_load(k)) { DestroyWindow(dlg); dlg = NULL; DeleteObject(bold_font); DeleteObject(mono_font); return; }
+    step_keys = true;
     run_modal(owner, text);
     xfree(e_text); xfree(e_xml); e_text = e_xml = NULL;
 }

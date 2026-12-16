@@ -129,14 +129,19 @@ int wmain(int argc, wchar_t **argv)
         if (!s) return 1;
         FILE *f = _wfopen(argv[3], L"rt, ccs=UTF-8");
         if (!f) { fwprintf(stderr, L"could not open %ls\n", argv[3]); store_free(s); return 1; }
-        wchar_t line[1000]; int bad = 0;
-        while (fgetws(line, 1000, f))
+        // one search per line, however long (a line is not cut into several searches)
+        size_t cap = 1024, l = 0; wchar_t *line = xmalloc(cap * sizeof(wchar_t)); int bad = 0;
+        for (;;)
         {
-            size_t l = wcslen(line);
-            while (l && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = 0;
-            if (!l || line[0] == '#') continue;
-            if (run_search(s, line, 0, true) < 0) bad++;
+            wint_t ch = fgetwc(f);
+            if (ch != WEOF && ch != '\n') { if (l + 1 >= cap) { cap *= 2; line = xrealloc(line, cap * sizeof(wchar_t)); } line[l++] = (wchar_t)ch; continue; }
+            while (l && (line[l - 1] == '\r' || line[l - 1] == 0xFEFF)) l--;
+            line[l] = 0;
+            if (l && line[0] != '#' && run_search(s, line, 0, true) < 0) bad++;
+            l = 0;
+            if (ch == WEOF) break;
         }
+        xfree(line);
         fclose(f); store_free(s);
         return bad ? 1 : 0;
     }
@@ -181,6 +186,7 @@ int wmain(int argc, wchar_t **argv)
         SRWLOCK lock = SRWLOCK_INIT;
         CrashReport *r = crash_analyze(s, &lock, path, flags);
         wchar_t *t = crash_text(r);
+        { wchar_t *o = t; for (wchar_t *q = t; *q; q++) if (*q != '\r') *o++ = *q; *o = 0; }   // the console adds \r itself
         wprintf(L"%ls\n", t);
         xfree(t); crash_free(r); if (s) store_free(s);
         return 0;
@@ -268,7 +274,7 @@ int wmain(int argc, wchar_t **argv)
         wchar_t *s = xml ? evt_xml(argv[2], rec) : evt_message(argv[2], rec);
         // an event the log no longer has (or never had) is an error, for scripts
         bool missing = xml ? !s[0] : !wcscmp(s, L"The event is no longer in the log.");
-        if (missing && log_exists(argv[2])) fwprintf(stderr, L"The event is no longer in the log.\n");   // else: which log is missing
+        if (missing) { if (log_exists(argv[2])) fwprintf(stderr, L"The event is no longer in the log.\n"); }   // else log_exists said which log is missing
         else wprintf(L"%ls\n", s);
         xfree(s);
         return missing ? 1 : 0;

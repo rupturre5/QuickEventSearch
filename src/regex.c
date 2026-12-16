@@ -95,7 +95,8 @@ static RNode *parse_class(RP *p)
         if (a == '\\' && p->i < p->n)
         {
             wchar_t e = p->p[p->i++];
-            if (unknown_escape(e) && e != 'b' && e != 'B') { p->err = L"this \\ escape is not supported (supported: \\d \\w \\s \\n \\t \\r and \\ before a symbol)"; return c; }
+            if (e == 'b') { add_range(p->re, c, 8, 8); continue; }   // [\b] is the backspace character, as in other engines
+            if (unknown_escape(e) && e != 'B') { p->err = L"this \\ escape is not supported (supported: \\d \\w \\s \\n \\t \\r and \\ before a symbol)"; return c; }
             if (wcschr(L"dwsDWS", e))
             {
                 if (iswupper(e)) { p->err = L"\\D, \\W and \\S are not supported inside [ ]"; return c; }
