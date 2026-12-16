@@ -6,33 +6,32 @@ QuickSearch's search box on top and a timeline of the events found. The program 
 linked in (`/MT`).
 
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
-(QuickSearchN), as will its search box, shortcuts, themes and dialogs.
+(QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: M1 (0.2.0)
+## Status: M2 + M3 (0.4.0)
 
-- **Index:** every log with events is read in the background (several threads; the first time, the last 90 days)
-  into an index in memory: each event's level, time, source, ID, task, log, user, computer, process, record, its
-  message (as Event Viewer's General tab shows it) and its data. Every text is kept once. The index is saved in
-  `%LOCALAPPDATA%\QuickEventSearch\index.qes` (the user's own profile: it holds what the logs hold) and loaded at
-  start, so it is searchable at once; then only the new events are read (every minute, and F5), the events a log
-  lost (cleared, overwritten) and those older than 90 days are dropped. `QUICKEVENTSEARCH_HOME` puts it elsewhere.
-  On a test machine: 84,000 events of 118 logs read in 4 s, updated in 1.5 s, loaded in 0.4 s.
-- **Search language:** words (AND), `|` / `OR`, `!` / `NOT`, `< >` and `( )`, `"phrases"`, `*` `?`, fields `id:`
-  `level:` `source:` `log:` `msg:` `data:` `task:` `user:` `computer:` `pid:` `record:` `date:` (lists with `;`,
-  ranges `4624-4634`, `>4000`, dates `today`, `last2hours`, `thisweek`, `2026-12-01..2026-12-16`), modifiers
-  `case:` `ww:` `regex:` `diacritics:`, `count:`. Accents are ignored unless asked (Romanian ș and ț too). A text is
-  tested once per search, however many events share it: 1–5 ms for fields, about 50 ms for words over 84,000 events.
-- **Window:** the search box searches every log, or the log or folder chosen in the tree; the timeline and the list
-  (with a Log column) show what it found; General shows the stored message; Search menu: Match case Ctrl+I, whole
-  word Ctrl+B, diacritics Ctrl+M, regex Ctrl+R; F1 the syntax; F5 updates the index.
-- **Command line:** `qes index <file.qes> [days] [threads]`, `qes search <file.qes> "<search>"`,
-  `qes batch <file.qes> tests\searches.txt`, `qes stats <file.qes>`, and M0's `channels`, `latest`, `message`, `xml`.
-- **Tests:** `build-native.cmd test`: 67 engine tests (search language, removal, compaction, the file, 200 damaged
-  files) and 33 setup tests; setup's self-test now indexes System, searches it, saves and loads the index.
-- The Security log needs administrator rights (Restart as administrator comes in M2).
-- To watch: the index keeps every message whole; logs with long messages (PowerShell: up to 28,000 characters an
-  event) make it large (71 MB here). Keeping messages as their template plus the event's data is the way to shrink it
-  if a machine with millions of events needs it.
+- **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
+  dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
+  `%LOCALAPPDATA%\QuickEventSearch\settings.json`. Themes System, Light, Dark, Gray and Black (menus, lists, tree,
+  dialogs). The tray icon, close to the tray, start hidden, a hotkey (off by default), one copy at a time, File >
+  Restart as administrator (for the Security log).
+- **Searching:** next to the search box, the filter (Everything, Errors and critical, Application crashes, Unexpected
+  shutdowns, Start-up and shutdown, Sign-ins, Failed sign-ins, Services, Windows Update, Installs, PowerShell, Disks,
+  Network, and your own) and **When**: All, Last hour, Last 4 hours, Last day, Last week, Last year. Each filter's
+  macro works in a search (`crash:`, `bsod:`, `logon:`, `crash:notepad`). Search options Ctrl+I/B/M/R; searches run
+  on a thread of their own. Filter Current Log (Ctrl+Shift+F) builds a search as Event Viewer's dialog does (levels,
+  sources, IDs like `1,3,5-99,-76`, task, user, computer, words). Search history (Ctrl+H), Back and Forward
+  (Alt+Left/Right), bookmarks (Ctrl+D, Ctrl+Shift+B), Search syntax (F1), Settings (Ctrl+P).
+- **List:** sorted by any column (a click on its header, Ctrl+1..9, View > Sort by); optional columns User,
+  Computer, Process ID, Record, Message; Enter or a double-click opens Event Properties (General, Details, Previous,
+  Next, Copy); Ctrl+C copies the event, Ctrl+Shift+C its XML.
+- **Timeline:** bars, lines, area or a heat map (day of the week by hour); the mouse wheel zooms, Shift+wheel or the
+  middle button pans, a double-click shows everything; dragging chooses a time range and the list shows only its
+  events (Esc on the timeline clears it); a click on a bar selects its first event; the pointer shows a bar's counts.
+- **Index:** as in M1 (every log with events, kept up to date, saved in `%LOCALAPPDATA%`), plus Rebuild and the
+  number of days kept in Settings (1–3650; Last year needs 365). The index file's format is now `QESI0002`: an older
+  index is read again once.
+- **Tests:** `build-native.cmd test`: 79 engine tests (now also macros, filters, time ranges, sorting) and 33 setup tests.
 
 ## Plan
 
@@ -40,10 +39,12 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
 |---|---|
 | M0 | Skeleton, build, setup and uninstaller, the Event Viewer layout (0.1.0) |
 | M1 | The engine: an index of the events (read in the background, kept up to date, saved), the search language, `qes` index / search / batch, tests (0.2.0) |
-| M2 | QuickSearch's window: themes (System, Light, Dark, Gray, Black), shortcuts, filters, bookmarks, history, settings |
-| M3 | The timeline: zoom, choosing a time range as a filter |
+| M2 | QuickSearch's window: themes (System, Light, Dark, Gray, Black), shortcuts, filters, bookmarks, history, settings, resize bars, When (done) |
+| M3 | The timeline: zoom, choosing a time range as a filter, bars / lines / area / heat map (0.4.0, done) |
 | M4 | Event Viewer's actions: Event Properties, filter by source / ID, events around this one, save as .evtx / CSV / XML |
 | M5 | Live updates, the user guide, release 1.0 |
+| M6 | Timeline report on demand (PDF, CSV) |
+| M7 | Crash analysis on demand: Windows crash dumps, WER reports and crash events, a probable cause, a report (PDF, CSV) |
 
 ## Building
 

@@ -43,13 +43,15 @@ typedef struct Node {
 
 struct Query { Node *root; int limit; };
 
-typedef struct {
+typedef struct Parser {
     const wchar_t *s; int i, n;
     SearchOptions o;
     wchar_t *err; int errcap;
     bool failed;
     int depth;
     int limit;
+    const Macro *macros; int nmacros;
+    int macro_depth;          // macros inside macros, at most 8 deep (a macro that names itself ends there)
 } Parser;
 
 static Node *node(Kind k) { Node *n = xcalloc(1, sizeof(Node)); n->kind = k; return n; }
@@ -229,6 +231,8 @@ static Node *text_node(Parser *p, int fields, const wchar_t *v, SearchOptions o)
     return n;
 }
 
+static Node *and_list(Parser *p, int group);
+
 // field:value, or a plain word. The value may be a list (a;b;c): any of them.
 static Node *term(Parser *p, int group)
 {
@@ -254,6 +258,24 @@ static Node *term(Parser *p, int group)
     {
         int l = (int)wcslen(Fields[k].name);
         if (p->n - p->i > l && !_wcsnicmp(p->s + p->i, Fields[k].name, (size_t)l) && p->s[p->i + l] == ':') { f = (int)k; p->i += l + 1; }
+    }
+    // a filter's macro
+    for (int k = 0; f < 0 && k < p->nmacros; k++)
+    {
+        int l = (int)wcslen(p->macros[k].name);
+        if (l == 0 || p->n - p->i <= l || _wcsnicmp(p->s + p->i, p->macros[k].name, (size_t)l) || p->s[p->i + l] != ':') continue;
+        p->i += l + 1;
+        Node *sub;
+        if (p->macro_depth >= 8) { fail(p, L"A macro uses itself: %ls:", p->macros[k].name); return node(Q_TRUE); }
+        Parser mp = { p->macros[k].search, 0, (int)wcslen(p->macros[k].search), p->macros[k].opts, p->err, p->errcap, false, p->depth, -1,
+                      p->macros, p->nmacros, p->macro_depth + 1 };
+        sub = and_list(&mp, 0);
+        if (mp.failed) p->failed = true;
+        bool q;
+        wchar_t *v = at_end_of_term(p, group) ? wdup(L"") : word(p, group, &q);
+        if (*v) { Node *all = node(Q_AND); add_kid(all, sub); add_kid(all, text_node(p, T_ALL, v, o)); sub = all; }
+        xfree(v);
+        return sub;
     }
     if (f < 0 && p->n - p->i > 6 && !_wcsnicmp(p->s + p->i, L"count:", 6))
     {
@@ -282,8 +304,6 @@ static Node *term(Parser *p, int group)
     xfree(v);
     return r;
 }
-
-static Node *and_list(Parser *p, int group);
 
 static bool keyword(Parser *p, const wchar_t *w)
 {
@@ -365,16 +385,41 @@ static void order(Node *n)
         { Node *t = n->kids[j]; n->kids[j] = n->kids[j - 1]; n->kids[j - 1] = t; }
 }
 
-Query *query_parse(const wchar_t *text, SearchOptions o, wchar_t *err, int errcap)
+static Node *parse(const wchar_t *text, SearchOptions o, const Macro *macros, int nmacros, wchar_t *err, int errcap, int *limit)
 {
-    Parser p = { text ? text : L"", 0, text ? (int)wcslen(text) : 0, o, err, errcap, false, 0, -1 };
-    err[0] = 0;
+    Parser p = { text ? text : L"", 0, text ? (int)wcslen(text) : 0, o, err, errcap, false, 0, -1, macros, nmacros, 0 };
     Node *root = and_list(&p, 0);
     if (p.failed) { node_free(root); return NULL; }
+    if (p.limit > 0) *limit = p.limit;
+    return root;
+}
+
+Query *query_build(const wchar_t *text, SearchOptions o, const wchar_t *filter, SearchOptions fo, const Macro *macros, int nmacros,
+                   wchar_t *err, int errcap)
+{
+    err[0] = 0;
+    int limit = -1;
+    Node *root = parse(text, o, macros, nmacros, err, errcap, &limit);
+    if (!root) return NULL;
+    if (filter && *filter)
+    {
+        wchar_t ferr[300];
+        Node *f = parse(filter, fo, macros, nmacros, ferr, 300, &limit);
+        if (!f) { swprintf(err, errcap, L"The filter: %ls", ferr); node_free(root); return NULL; }
+        Node *all = node(Q_AND);
+        add_kid(all, f); add_kid(all, root);
+        root = all;
+    }
     order(root);
     Query *q = xcalloc(1, sizeof(Query));
-    q->root = root; q->limit = p.limit;
+    q->root = root; q->limit = limit;
     return q;
+}
+
+Query *query_parse(const wchar_t *text, SearchOptions o, wchar_t *err, int errcap)
+{
+    SearchOptions none = { 0 };
+    return query_build(text, o, NULL, none, NULL, 0, err, errcap);
 }
 
 void query_free(Query *q) { if (q) { node_free(q->root); xfree(q); } }
@@ -433,18 +478,57 @@ static int newest_first(void *ctx, const void *a, const void *b)
     return x > y ? -1 : x < y;
 }
 
-int *query_run(Query *q, const Store *s, const uint8_t *channels, int *n)
+int *query_run(Query *q, const Store *s, const uint8_t *channels, int64_t lo, int64_t hi, int *n)
 {
     forget(q->root);
     int *hits = xmalloc((size_t)(s->n ? s->n : 1) * sizeof(int));
     int k = 0;
     for (int i = 0; i < s->n; i++)
     {
-        if (s->dead[i] || (channels && !channels[s->channel[i]])) continue;
+        if (s->dead[i] || (channels && !channels[s->channel[i]]) || s->time[i] < lo || s->time[i] >= hi) continue;
         if (eval(q->root, s, i)) hits[k++] = i;
     }
     qsort_s(hits, (size_t)k, sizeof(int), newest_first, (void *)s);
     if (q->limit > 0 && k > q->limit) k = q->limit;
     *n = k;
     return hits;
+}
+
+// ------------------------------------------------------------------ sorting
+
+typedef struct { const Store *s; int column; int dir; } SortCtx;
+
+static int text_cmp(const Store *s, uint32_t a, uint32_t b) { return a == b ? 0 : CompareStringOrdinal(store_str(s, a), store_len(s, a), store_str(s, b), store_len(s, b), TRUE) - 2; }
+
+static int by_column(void *ctx, const void *pa, const void *pb)
+{
+    const SortCtx *c = ctx;
+    const Store *s = c->s;
+    int a = *(const int *)pa, b = *(const int *)pb, r = 0;
+    switch (c->column)
+    {
+    case COL_LEVEL: { int la = s->level[a] ? s->level[a] : 4, lb = s->level[b] ? s->level[b] : 4; r = (la > lb) - (la < lb); break; }   // Critical first
+    case COL_SOURCE: r = text_cmp(s, s->provider[a], s->provider[b]); break;
+    case COL_ID: r = (s->id[a] > s->id[b]) - (s->id[a] < s->id[b]); break;
+    case COL_TASK: r = text_cmp(s, s->task_name[a], s->task_name[b]); break;
+    case COL_LOG: r = text_cmp(s, s->ch[s->channel[a]].name, s->ch[s->channel[b]].name); break;
+    case COL_USER: r = text_cmp(s, s->user[a], s->user[b]); break;
+    case COL_COMPUTER: r = text_cmp(s, s->computer[a], s->computer[b]); break;
+    case COL_PID: r = (s->pid[a] > s->pid[b]) - (s->pid[a] < s->pid[b]); break;
+    case COL_RECORD: r = (s->record[a] > s->record[b]) - (s->record[a] < s->record[b]); break;
+    case COL_MESSAGE: r = text_cmp(s, s->message[a], s->message[b]); break;
+    default: break;
+    }
+    if (r) return r * c->dir;
+    // ties, and Date and Time itself: by time (newest first unless Date and Time is sorted ascending)
+    int tdir = c->column == COL_TIME ? c->dir : -1;
+    if (s->time[a] != s->time[b]) return (s->time[a] > s->time[b] ? 1 : -1) * tdir;
+    if (s->record[a] != s->record[b]) return (s->record[a] > s->record[b] ? 1 : -1) * tdir;
+    return (a > b) - (a < b);
+}
+
+void results_sort(int *hits, int n, const Store *s, int column, bool desc)
+{
+    SortCtx c = { s, column, desc ? -1 : 1 };
+    qsort_s(hits, (size_t)n, sizeof(int), by_column, &c);
 }

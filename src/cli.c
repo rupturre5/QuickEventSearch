@@ -58,7 +58,7 @@ static int run_search(Store *s, const wchar_t *text, int show, bool quiet)
     Query *q = query_parse(text, o, err, 400);
     if (!q) { wprintf(L"%-40ls error: %ls\n", text, err); return -1; }
     int n = 0;
-    int *hits = query_run(q, s, NULL, &n);
+    int *hits = query_run(q, s, NULL, 0, INT64_MAX, &n);
     double ms = ms_since(t0);
     if (!quiet) for (int i = 0; i < n && i < show; i++) print_event(s, hits[i]);
     wprintf(quiet ? L"%8d  %8.2f ms  %ls\n" : L"%d matches in %.2f ms\n", n, ms, text);

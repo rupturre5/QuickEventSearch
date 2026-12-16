@@ -105,6 +105,7 @@ static inline int64_t unix_to_filetime(int64_t u) { return u * 10000000LL + FILE
 typedef struct {
     uint32_t name;          // string id
     uint64_t last_record;   // the newest record read
+    uint8_t saved;          // a saved log (.evtx) opened: not read again, not pruned by age
     wchar_t error[160];     // why it could not be read ("" when it could); not saved
 } StoreChannel;
 
@@ -143,7 +144,7 @@ int store_live(const Store *s);
 void store_remove_channel(Store *s, int ch, uint64_t below_record);   // records below this one (UINT64_MAX: all)
 void store_prune_before(Store *s, int64_t filetime);
 void store_compact(Store *s);                              // drops removed events and unused strings
-// 0 = OK; otherwise an error message in err. The file: "QESI0001", strings, channels, events.
+// 0 = OK; otherwise an error message in err. The file: "QESI0002", strings, channels, events.
 int store_save(Store *s, const wchar_t *path, wchar_t *err, int errcap);
 Store *store_load(const wchar_t *path, wchar_t *err, int errcap);
 
@@ -156,6 +157,7 @@ typedef struct {
     int threads;                // 0: as many as the processor has, at most 8
     volatile LONG *stop;        // set to stop early (may be NULL)
     const wchar_t *only;        // read only this log (NULL: every log with events)
+    const wchar_t *const *only_list; int nonly;   // or only these logs (live updates)
     // progress, read by others
     volatile LONG channels_total, channels_done, denied;
     volatile LONG64 events_added;
@@ -164,18 +166,38 @@ typedef struct {
 // Brings the index up to date: the new events of every log with events (the first time, those since c->since), the
 // events a log no longer has (cleared, overwritten) and those older than c->since removed. Returns the events added.
 int64_t collect_run(Collect *c);
+// A saved log (.evtx) into the store as the log as_name (marked saved: kept whatever its age). Events added, -1 on error.
+int64_t collect_file(Collect *c, const wchar_t *path, const wchar_t *as_name, wchar_t *err, int errcap);
+
+// Live: a subscription to the new events of each log; one coming marks its log changed and sets wake.
+typedef struct Live Live;
+Live *live_start(const wchar_t *const *names, int n, HANDLE wake);
+int live_count(const Live *l);                  // the logs subscribed to
+wchar_t **live_take(Live *l, int *n);           // the logs changed since the last call (the array is the caller's)
+void live_stop(Live *l);
 
 // ------------------------------------------------------------------ searches (query.c)
 
 typedef struct { bool match_case, whole_word, diacritics, regex; } SearchOptions;
 typedef struct Query Query;
+// A filter's macro: name: in a search inserts its search (with its own options); name:value adds value (AND).
+typedef struct { const wchar_t *name, *search; SearchOptions opts; } Macro;
 // NULL on error (message in err).
 Query *query_parse(const wchar_t *text, SearchOptions o, wchar_t *err, int errcap);
+// The search box and the active filter's search (ANDed), with the filters' macros.
+Query *query_build(const wchar_t *text, SearchOptions o, const wchar_t *filter, SearchOptions fo, const Macro *macros, int nmacros,
+                   wchar_t *err, int errcap);
 void query_free(Query *q);
 int query_limit(const Query *q);   // count:<n>, -1 = none
 // The matching events (store indices), newest first. channels: NULL for every log, else one byte per store channel
-// (non-zero: searched). The caller holds the store's lock (shared) and frees the result.
-int *query_run(Query *q, const Store *s, const uint8_t *channels, int *n);
+// (non-zero: searched). [lo, hi): the time (FILETIME) searched (0, INT64_MAX: all). The caller holds the store's
+// lock (shared) and frees the result.
+int *query_run(Query *q, const Store *s, const uint8_t *channels, int64_t lo, int64_t hi, int *n);
+
+// The list's columns (the window's) and the orders they sort in.
+enum { COL_LEVEL, COL_TIME, COL_SOURCE, COL_ID, COL_TASK, COL_LOG, COL_USER, COL_COMPUTER, COL_PID, COL_RECORD, COL_MESSAGE, COL_COUNT };
+// Sorts hits by a column (ties: newest first). The caller holds the store's lock.
+void results_sort(int *hits, int n, const Store *s, int column, bool desc);
 
 // ------------------------------------------------------------------ where the data goes
 

@@ -207,6 +207,8 @@ static void set_error(Collect *c, int ch, const wchar_t *msg)
     if (c->lock) ReleaseSRWLockExclusive(c->lock);
 }
 
+static void read_query(Worker *w, int ch, EVT_HANDLE q);
+
 static void read_log(Worker *w, const wchar_t *name)
 {
     Collect *c = w->c;
@@ -238,6 +240,14 @@ static void read_log(Worker *w, const wchar_t *name)
         else { wchar_t m[160]; swprintf(m, 160, L"Could not read the log (error %lu).", e); set_error(c, ch, m); }
         return;
     }
+    read_query(w, ch, q);
+    EvtClose(q);
+}
+
+// Every event of q into the store, as log ch.
+static void read_query(Worker *w, int ch, EVT_HANDLE q)
+{
+    Collect *c = w->c;
     Batch b = { xmalloc(BATCH * sizeof(Pending)), 0 };
     wb_init(&b.text);
     WBuf data; wb_init(&data);
@@ -289,21 +299,35 @@ static void read_log(Worker *w, const wchar_t *name)
     }
     flush(w, &b);
     xfree(b.p); wb_free(&b.text); wb_free(&data);
-    EvtClose(q);
 }
 
 // ------------------------------------------------------------------ the workers
 
 typedef struct { Collect *c; Channel *logs; int nlogs; volatile LONG next; } Work;
 
+static void worker_init(Worker *w, Collect *c)
+{
+    memset(w, 0, sizeof(*w));
+    w->c = c;
+    w->sys_ctx = EvtCreateRenderContext(0, NULL, EvtRenderContextSystem);
+    w->user_ctx = EvtCreateRenderContext(0, NULL, EvtRenderContextUser);
+    w->bufcap = 8192; w->buf = xmalloc(w->bufcap);
+    w->fmtcap = 4096; w->fmt = xmalloc(w->fmtcap * sizeof(wchar_t));
+}
+
+static void worker_done(Worker *w)
+{
+    cache_free(&w->publishers); cache_free(&w->tasks); cache_free(&w->accounts);
+    xfree(w->buf); xfree(w->fmt);
+    if (w->sys_ctx) EvtClose(w->sys_ctx);
+    if (w->user_ctx) EvtClose(w->user_ctx);
+}
+
 static DWORD WINAPI worker(void *arg)
 {
     Work *wk = arg;
-    Worker w = { wk->c };
-    w.sys_ctx = EvtCreateRenderContext(0, NULL, EvtRenderContextSystem);
-    w.user_ctx = EvtCreateRenderContext(0, NULL, EvtRenderContextUser);
-    w.bufcap = 8192; w.buf = xmalloc(w.bufcap);
-    w.fmtcap = 4096; w.fmt = xmalloc(w.fmtcap * sizeof(wchar_t));
+    Worker w;
+    worker_init(&w, wk->c);
     for (;;)
     {
         if (wk->c->stop && *wk->c->stop) break;
@@ -312,11 +336,90 @@ static DWORD WINAPI worker(void *arg)
         read_log(&w, wk->logs[i].name);
         InterlockedIncrement(&wk->c->channels_done);
     }
-    cache_free(&w.publishers); cache_free(&w.tasks); cache_free(&w.accounts);
-    xfree(w.buf); xfree(w.fmt);
-    if (w.sys_ctx) EvtClose(w.sys_ctx);
-    if (w.user_ctx) EvtClose(w.user_ctx);
+    worker_done(&w);
     return 0;
+}
+
+int64_t collect_file(Collect *c, const wchar_t *path, const wchar_t *as_name, wchar_t *err, int errcap)
+{
+    err[0] = 0;
+    EVT_HANDLE q = EvtQuery(NULL, path, L"*", EvtQueryFilePath | EvtQueryForwardDirection);
+    if (!q) { swprintf(err, errcap, L"Could not open %ls (error %lu).", path, GetLastError()); return -1; }
+    SRWLOCK own = SRWLOCK_INIT;
+    bool mine = !c->lock;
+    if (mine) c->lock = &own;
+    AcquireSRWLockExclusive(c->lock);
+    int ch = store_channel(c->store, as_name);
+    store_remove_channel(c->store, ch, UINT64_MAX);   // opened again: read again
+    c->store->ch[ch].saved = 1;
+    ReleaseSRWLockExclusive(c->lock);
+    int64_t before = c->events_added;
+    Worker w;
+    worker_init(&w, c);
+    read_query(&w, ch, q);
+    worker_done(&w);
+    EvtClose(q);
+    if (mine) c->lock = NULL;
+    return c->events_added - before;
+}
+
+// ------------------------------------------------------------------ live: subscriptions to the logs' new events
+
+typedef struct LiveCtx { struct Live *live; int i; } LiveCtx;
+
+struct Live {
+    int n;
+    EVT_HANDLE *subs;
+    wchar_t **names;
+    volatile LONG *changed;
+    LiveCtx *ctx;           // one per subscription: its callback's context
+    HANDLE wake;
+};
+
+static DWORD WINAPI on_log_event(EVT_SUBSCRIBE_NOTIFY_ACTION action, PVOID ctx, EVT_HANDLE ev)
+{
+    (void)ev; (void)action;
+    LiveCtx *x = ctx;
+    InterlockedExchange(&x->live->changed[x->i], 1);
+    SetEvent(x->live->wake);
+    return 0;
+}
+
+Live *live_start(const wchar_t *const *names, int n, HANDLE wake)
+{
+    Live *l = xcalloc(1, sizeof(Live));
+    l->n = n; l->wake = wake;
+    l->subs = xcalloc((size_t)(n ? n : 1), sizeof(EVT_HANDLE));
+    l->names = xcalloc((size_t)(n ? n : 1), sizeof(wchar_t *));
+    l->changed = xcalloc((size_t)(n ? n : 1), sizeof(LONG));
+    LiveCtx *ctx = l->ctx = xcalloc((size_t)(n ? n : 1), sizeof(LiveCtx));
+    for (int i = 0; i < n; i++)
+    {
+        l->names[i] = wdup(names[i]);
+        ctx[i].live = l; ctx[i].i = i;
+        // a log this user may not read (Security without administrator rights) has no subscription
+        l->subs[i] = EvtSubscribe(NULL, NULL, names[i], L"*", NULL, &ctx[i], on_log_event, EvtSubscribeToFutureEvents);
+    }
+    return l;
+}
+
+int live_count(const Live *l) { int k = 0; for (int i = 0; i < l->n; i++) k += l->subs[i] != NULL; return k; }
+
+wchar_t **live_take(Live *l, int *n)
+{
+    *n = 0;
+    wchar_t **out = xmalloc((size_t)(l->n ? l->n : 1) * sizeof(wchar_t *));
+    for (int i = 0; i < l->n; i++) if (InterlockedExchange(&l->changed[i], 0)) out[(*n)++] = l->names[i];
+    return out;
+}
+
+void live_stop(Live *l)
+{
+    if (!l) return;
+    for (int i = 0; i < l->n; i++) { if (l->subs[i]) EvtClose(l->subs[i]); xfree(l->names[i]); }   // EvtClose waits for a running callback
+    xfree(l->subs); xfree(l->names); xfree((void *)l->changed);
+    xfree(l->ctx);
+    xfree(l);
 }
 
 int64_t collect_run(Collect *c)
@@ -333,6 +436,12 @@ int64_t collect_run(Collect *c)
     for (int i = 0; i < n; i++)
     {
         if (c->only && _wcsicmp(all[i].name, c->only)) continue;
+        if (c->only_list)
+        {
+            bool listed = false;
+            for (int k = 0; k < c->nonly && !listed; k++) listed = !_wcsicmp(all[i].name, c->only_list[k]);
+            if (!listed) continue;
+        }
         bool known = false;
         if (c->lock) AcquireSRWLockShared(c->lock);
         int k = store_find_channel(c->store, all[i].name);
@@ -342,7 +451,7 @@ int64_t collect_run(Collect *c)
         // that cannot be opened is tried when it is a Windows log, so the window can say why (Security)
         bool trace = all[i].type == CHANNEL_ANALYTIC || all[i].type == CHANNEL_DEBUG;
         bool want = all[i].records > 0 || (all[i].records < 0 && evt_is_windows_log(all[i].name));
-        if ((!trace && want) || known || c->only) wk.logs[wk.nlogs++] = all[i];
+        if ((!trace && want) || known || c->only || c->only_list) wk.logs[wk.nlogs++] = all[i];
     }
     // the biggest first, so one big log does not end up alone at the end
     for (int i = 1; i < wk.nlogs; i++)

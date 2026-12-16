@@ -1,76 +1,129 @@
 // QuickEventSearch.exe: the window laid out like Event Viewer, with QuickSearch's search box on top.
 //   left    the logs: Windows Logs, then Applications and Services Logs grouped as Event Viewer groups them; the log
 //           or folder chosen is where the search looks (Event Viewer (Local): every log)
-//   centre  the search box, the timeline of the events found (by time and level), the events found (Level, Date and
-//           Time, Source, Event ID, Task Category, Log) and the selected event (General: its message; Details: XML)
+//   centre  the search box with the filter and the time window, the timeline of the events found, the events found
+//           and the selected event (General: its message; Details: its XML)
 //   right   Actions
-// The index (index.qes in data_dir()) is loaded at start and searchable at once; a thread brings it up to date (the
-// new events of every log; the first time those of the last RETENTION_DAYS days), again every minute, and saves it.
-// Command line: -hidden (start without showing the window), --self-test (setup runs it after installing).
-#include "qes.h"
+// The panes are resized by dragging the bars between them. Themes (System, Light, Dark, Gray, Black), menus and
+// shortcuts are QuickSearch's. The index (index.qes in data_dir()) is loaded at start and searchable at once; a
+// thread keeps it up to date and saves it. Searches run on a thread of their own.
+// Command line: -hidden (start in the tray), --self-test (setup runs it after installing).
+#include "app.h"
 #include "version.h"
 #include <commctrl.h>
 #include <uxtheme.h>
+#include <dwmapi.h>
 #include <shellapi.h>
+#include <windowsx.h>
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
 
-#define CLASS_NAME     L"QuickEventSearch.Main"
-#define TIMELINE_CLASS L"QuickEventSearch.Timeline"
-#define EXIT_EVENT     L"Global\\QuickEventSearch.Exit"   // setup asks running copies to exit (setup.h)
+#define CLASS_NAME  L"QuickEventSearch.Main"
+#define TABS_CLASS  L"QuickEventSearch.Tabs"
+#define EXIT_EVENT  L"Global\\QuickEventSearch.Exit"   // setup asks running copies to exit (setup.h)
 #define IDI_APP 1
-#define BINS 72                    // timeline bars
-#define RETENTION_DAYS 90
-#define UPDATE_EVERY (60 * 1000)   // ms between updates of the index (M5: live)
+#define UPDATE_EVERY (60 * 1000)   // ms between updates of the index (live updates wake it sooner)
+#define HOTKEY_ID 1
 
-enum { IDC_SEARCH = 100, IDC_TREE, IDC_TIMELINE, IDC_LIST, IDC_TABS, IDC_DETAIL, IDC_ACTIONS, IDC_STATUS };
-enum { CMD_EXIT = 1000, CMD_REFRESH, CMD_COPY, CMD_COPY_XML, CMD_FIND, CMD_ABOUT, CMD_CASE, CMD_WW, CMD_DIA, CMD_REGEX, CMD_SYNTAX };
-enum { WM_APP_CHANNELS = WM_APP + 1, WM_APP_INDEX, WM_APP_SHOW, WM_APP_QUIT };
-enum { TIMER_POLL = 1 };
+enum { IDC_SEARCH = 100, IDC_FILTER, IDC_WHEN, IDC_TREE, IDC_TIMELINE, IDC_LIST, IDC_TABS, IDC_DETAIL, IDC_ACTIONS };
+enum {
+    CMD_EXIT = 1000, CMD_REFRESH, CMD_COPY, CMD_COPY_XML, CMD_FIND, CMD_ABOUT, CMD_CASE, CMD_WW, CMD_DIA, CMD_REGEX, CMD_SYNTAX,
+    CMD_SETTINGS, CMD_SETTINGS2, CMD_REBUILD, CMD_ADMIN, CMD_ADVANCED, CMD_HISTORY, CMD_BACK, CMD_FORWARD, CMD_ADD_BOOKMARK,
+    CMD_ORGANIZE_BOOKMARKS, CMD_ADD_FILTER, CMD_ORGANIZE_FILTERS, CMD_PROPERTIES, CMD_SHOW, CMD_ASC, CMD_DESC,
+    CMD_CLEAR_RANGE, CMD_ZOOM_RANGE, CMD_RESET_ZOOM,
+    CMD_THEME = 1100, CMD_CHART = 1110, CMD_WHEN = 1120, CMD_COLUMN = 1200, CMD_SORT = 1230, CMD_FILTER = 1300, CMD_BOOKMARK = 1500, CMD_LAST = 1999,
+};
+enum { WM_APP_CHANNELS = WM_APP + 1, WM_APP_INDEX, WM_APP_SHOW, WM_APP_QUIT, WM_APP_RESULTS, WM_APP_TRAY };
+enum { TIMER_POLL = 1, TIMER_COMMIT };
+enum { SPLIT_NONE = -1, SPLIT_LEFT, SPLIT_RIGHT, SPLIT_TIMELINE, SPLIT_DETAIL, SPLIT_COUNT };
 
 static HINSTANCE inst;
-static HWND hwnd, hsearch, htree, htimeline, hlist, htabs, hdetail, hactions, hstatus;
-static HFONT font;
+static HWND hwnd, hsearch, hfilter, hwhen, htree, htimeline, hlist, htabs, hdetail, hactions;
+static HFONT font, bold_font;
 static int dpi = 96;
 static HANDLE instance_mutex;
+static AppSettings S;
+static HistItem *hist; static int nhist;
+static NOTIFYICONDATAW tray;
+static UINT taskbar_created;
+
+// theme
+static bool dark;
+static COLORREF fg, bg, edit_bg, dim, hot_bg, line_color, accent;
+static HBRUSH bg_brush, edit_brush;
 
 // the index, shared with the indexer thread
 static Store *store;
 static SRWLOCK lock = SRWLOCK_INIT;
 static Collect collect;                       // the update running (its progress)
-static volatile LONG indexing, stop_indexing;
+static volatile LONG indexing, stop_indexing, rebuild_requested, retention_days = 90;
 static HANDLE wake_indexer;                   // F5: update now
 static wchar_t index_path[MAX_PATH];
 
 static Channel *channels; static int nchannels;   // the logs of this computer (the tree)
-static wchar_t **scope; static int nscope;        // the logs the search looks in (NULL: every log)
-static SearchOptions options;
-static int *hits; static int nhits;               // the events found, newest first
-static LONG64 searched_gen = -1;                  // the index's gen the results are from
+static wchar_t **scope; static int nscope; static bool scoped;   // the logs the search looks in (not scoped: every log)
+static wchar_t *scope_log;                        // the log chosen in the tree, when it is one log
+
+// the results: every event found (all), and those of the time range chosen on the timeline (hits)
+static int *all; static int64_t *all_t; static int nall;
+static int *hits; static int nhits;
+static int64_t range_lo, range_hi;                // hi 0: no range
+static LONG64 result_gen = -1;                    // the index's gen the results are from
 static double search_ms;
 static wchar_t search_error[300];
+static volatile LONG search_id, pending;          // the newest search asked; searches not answered yet
+static wchar_t status_text[600];
+
+// back and forward
+static wchar_t **nav; static int nnav, navpos = -1;
+static bool navigating;
+
+static int detail_tab;                            // 0 General, 1 Details
+static RECT splits[SPLIT_COUNT], status_rect;
+static int dragging = SPLIT_NONE;
+
+static int shown[COL_COUNT], nshown;              // the list's columns, in order
+
+static const int DefaultWidths[COL_COUNT] = { 105, 140, 200, 65, 130, 170, 160, 120, 80, 80, 400 };
+static const wchar_t *const WhenNames[] = { L"All", L"Last hour", L"Last 4 hours", L"Last day", L"Last week", L"Last year" };
+static const int64_t WhenSpan[] = { 0, 3600, 4 * 3600, 86400, 7 * 86400, 365 * 86400 };
 
 static int D(int v) { return MulDiv(v, dpi, 96); }
+static int U(int px) { return MulDiv(px, 96, dpi); }   // pixels back to 96-dpi units
 
 static void status(const wchar_t *fmt, ...)
 {
-    wchar_t t[600];
-    va_list a; va_start(a, fmt); vswprintf(t, 600, fmt, a); va_end(a);
-    SendMessageW(hstatus, SB_SETTEXTW, 0, (LPARAM)t);
+    va_list a; va_start(a, fmt); vswprintf(status_text, 600, fmt, a); va_end(a);
+    InvalidateRect(hwnd, &status_rect, FALSE);
 }
 
 static void thousands(int64_t v, wchar_t *out, int cap)
 {
     wchar_t raw[32]; swprintf(raw, 32, L"%lld", (long long)v);
     int n = (int)wcslen(raw), k = 0;
-    for (int i = 0; i < n && k < cap - 1; i++) { if (i && (n - i) % 3 == 0 && k < cap - 2) out[k++] = ','; out[k++] = raw[i]; }
+    for (int i = 0; i < n && k < cap - 1; i++) { if (i && (n - i) % 3 == 0 && raw[i - 1] != '-' && k < cap - 2) out[k++] = ','; out[k++] = raw[i]; }
     out[k] = 0;
 }
 
-// ------------------------------------------------------------------ the indexer
-
 static int64_t now_filetime(void) { FILETIME f; GetSystemTimeAsFileTime(&f); return ((int64_t)f.dwHighDateTime << 32) | f.dwLowDateTime; }
+
+static bool is_admin(void)
+{
+    HANDLE t; TOKEN_ELEVATION e = { 0 }; DWORD n = 0;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &t)) return false;
+    GetTokenInformation(t, TokenElevation, &e, sizeof(e), &n);
+    CloseHandle(t);
+    return e.TokenIsElevated != 0;
+}
+
+static void save_settings(void)
+{
+    wchar_t err[300];
+    if (!settings_save(&S, err, 300)) OutputDebugStringW(err);
+}
+
+// ------------------------------------------------------------------ the indexer
 
 static void save_index(void)
 {
@@ -86,9 +139,16 @@ static DWORD WINAPI indexer(void *p)
     (void)p;
     for (;;)
     {
+        if (InterlockedExchange(&rebuild_requested, 0))
+        {
+            AcquireSRWLockExclusive(&lock);
+            for (int c = 0; c < store->nch; c++) if (!store->ch[c].saved) store_remove_channel(store, c, UINT64_MAX);
+            store_compact(store);
+            ReleaseSRWLockExclusive(&lock);
+        }
         memset(&collect, 0, sizeof(collect));
         collect.store = store; collect.lock = &lock; collect.stop = &stop_indexing;
-        collect.since = now_filetime() - (int64_t)RETENTION_DAYS * 86400 * 10000000LL;
+        collect.since = now_filetime() - (int64_t)retention_days * 86400 * 10000000LL;
         InterlockedExchange(&indexing, 1);
         PostMessageW(hwnd, WM_APP_INDEX, 0, 0);
         LONG64 before = store->gen;
@@ -112,7 +172,6 @@ static HTREEITEM tree_add(HTREEITEM parent, const wchar_t *text, LPARAM data)
     return (HTREEITEM)SendMessageW(htree, TVM_INSERTITEMW, 0, (LPARAM)&is);
 }
 
-// The child folder of parent with this name (made if missing).
 static HTREEITEM tree_folder(HTREEITEM parent, const wchar_t *name)
 {
     for (HTREEITEM c = TreeView_GetChild(htree, parent); c; c = TreeView_GetNextSibling(htree, c))
@@ -140,7 +199,7 @@ static void fill_tree(void)
     for (int i = 0; i < nchannels; i++)
     {
         Channel *c = &channels[i];
-        if (evt_is_windows_log(c->name) || c->type == CHANNEL_ANALYTIC || c->type == CHANNEL_DEBUG) continue;   // as Event Viewer's default view
+        if (evt_is_windows_log(c->name) || c->type == CHANNEL_ANALYTIC || c->type == CHANNEL_DEBUG) continue;
         const wchar_t *slash = wcschr(c->name, '/');
         if (!slash) { tree_add(apps, c->name, i + 1); continue; }
         wchar_t prefix[260];
@@ -167,8 +226,7 @@ static DWORD WINAPI channels_thread(void *p)
     return 0;
 }
 
-// The logs under a tree item (itself when it is a log).
-static void collect_scope(HTREEITEM item, bool top)
+static void collect_scope(HTREEITEM item)
 {
     TVITEMW it = { TVIF_PARAM, item };
     TreeView_GetItem(htree, &it);
@@ -177,53 +235,122 @@ static void collect_scope(HTREEITEM item, bool top)
         scope = xrealloc(scope, (size_t)(nscope + 1) * sizeof(wchar_t *));
         scope[nscope++] = channels[it.lParam - 1].name;
     }
-    for (HTREEITEM c = TreeView_GetChild(htree, item); c; c = TreeView_GetNextSibling(htree, c)) collect_scope(c, false);
-    (void)top;
+    for (HTREEITEM c = TreeView_GetChild(htree, item); c; c = TreeView_GetNextSibling(htree, c)) collect_scope(c);
 }
 
 static void set_scope(HTREEITEM item)
 {
-    xfree(scope); scope = NULL; nscope = 0;
-    if (item && TreeView_GetParent(htree, item)) collect_scope(item, true);
-    else return;   // the root: every log
-    if (nscope == 0) { scope = xmalloc(sizeof(wchar_t *)); }   // a folder without logs (Custom Views): nothing
+    xfree(scope); scope = NULL; nscope = 0; scoped = false; scope_log = NULL;
+    if (!item || !TreeView_GetParent(htree, item)) return;   // the root: every log
+    scoped = true;
+    collect_scope(item);
+    TVITEMW it = { TVIF_PARAM, item };
+    TreeView_GetItem(htree, &it);
+    if (it.lParam > 0 && it.lParam <= nchannels) scope_log = channels[it.lParam - 1].name;
 }
 
-// ------------------------------------------------------------------ searching
+// ------------------------------------------------------------------ searching (on a thread of its own)
 
-static const wchar_t *log_name(int i) { return store_str(store, store->ch[store->channel[i]].name); }
+typedef struct {
+    Query *q; LONG id; bool keep;
+    wchar_t **scope; int nscope; bool scoped;
+    int sort; bool desc; int64_t since;
+} Request;
 
-static void search(void)
+typedef struct {
+    LONG id; bool keep;
+    int *hits; int64_t *times; uint8_t *levels; int n;
+    LONG64 gen; double ms;
+} Result;
+
+static CRITICAL_SECTION req_cs;
+static Request *next_req;
+static HANDLE search_wake;
+
+static DWORD WINAPI searcher(void *p)
+{
+    (void)p;
+    for (;;)
+    {
+        WaitForSingleObject(search_wake, INFINITE);
+        for (;;)
+        {
+            EnterCriticalSection(&req_cs);
+            Request *r = next_req; next_req = NULL;
+            LeaveCriticalSection(&req_cs);
+            if (!r) break;
+            LARGE_INTEGER f, t0, t1; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
+            Result *res = xcalloc(1, sizeof(Result));
+            res->id = r->id; res->keep = r->keep;
+            AcquireSRWLockShared(&lock);
+            res->gen = store->gen;
+            uint8_t *only = NULL;
+            if (r->scoped)
+            {
+                only = xcalloc((size_t)(store->nch ? store->nch : 1), 1);
+                for (int k = 0; k < r->nscope; k++) { int c = store_find_channel(store, r->scope[k]); if (c >= 0) only[c] = 1; }
+            }
+            int n = 0;
+            int *h = query_run(r->q, store, only, r->since, INT64_MAX, &n);
+            int limit = query_limit(r->q);
+            if (limit >= 0 && n > limit) n = limit;   // the newest
+            if (r->sort != COL_TIME || !r->desc) results_sort(h, n, store, r->sort, r->desc);
+            res->times = xmalloc((size_t)(n ? n : 1) * sizeof(int64_t));
+            res->levels = xmalloc((size_t)(n ? n : 1));
+            for (int i = 0; i < n; i++) { res->times[i] = store->time[h[i]]; res->levels[i] = store->level[h[i]]; }
+            ReleaseSRWLockShared(&lock);
+            res->hits = h; res->n = n;
+            xfree(only);
+            query_free(r->q); xfree(r->scope); xfree(r);
+            QueryPerformanceCounter(&t1);
+            res->ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
+            if (!PostMessageW(hwnd, WM_APP_RESULTS, 0, (LPARAM)res)) { xfree(res->hits); xfree(res->times); xfree(res->levels); xfree(res); }
+        }
+    }
+}
+
+static wchar_t *search_text(void)
 {
     int len = GetWindowTextLengthW(hsearch);
-    wchar_t *text = xmalloc(((size_t)len + 1) * sizeof(wchar_t));
-    GetWindowTextW(hsearch, text, len + 1);
-    LARGE_INTEGER f, t0, t1; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
-    Query *q = query_parse(text, options, search_error, 300);
-    xfree(text);
-    xfree(hits); hits = NULL; nhits = 0;
-    AcquireSRWLockShared(&lock);
-    searched_gen = store->gen;
-    if (q)
-    {
-        uint8_t *only = NULL;
-        if (scope)
-        {
-            only = xcalloc((size_t)(store->nch ? store->nch : 1), 1);
-            for (int k = 0; k < nscope; k++) { int c = store_find_channel(store, scope[k]); if (c >= 0) only[c] = 1; }
-        }
-        hits = query_run(q, store, only, &nhits);
-        xfree(only);
-        query_free(q);
-    }
-    ReleaseSRWLockShared(&lock);
-    QueryPerformanceCounter(&t1);
-    search_ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
-    ListView_SetItemState(hlist, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
-    ListView_SetItemCountEx(hlist, nhits, 0);
-    InvalidateRect(hlist, NULL, TRUE);
-    InvalidateRect(htimeline, NULL, TRUE);
+    wchar_t *t = xmalloc(((size_t)len + 1) * sizeof(wchar_t));
+    GetWindowTextW(hsearch, t, len + 1);
+    return t;
 }
+
+// Asks for a search. keep: the index changed under the same search (keep the selection and the view).
+static void search_ex(bool keep)
+{
+    wchar_t *text = search_text();
+    const Filter *f = S.filter >= 0 && S.filter < S.nfilters ? &S.filters[S.filter] : NULL;
+    int nm = 0;
+    Macro *m = settings_macros(&S, &nm);
+    Query *q = query_build(text, S.options, f ? f->search : NULL, f ? f->opts : S.options, m, nm, search_error, 300);
+    xfree(m); xfree(text);
+    if (!q)
+    {
+        // the results stay; the status says what is wrong
+        wchar_t found[32]; thousands(nhits, found, 32);
+        status(L"%ls", search_error);
+        return;
+    }
+    Request *r = xcalloc(1, sizeof(Request));
+    r->q = q; r->id = InterlockedIncrement(&search_id); r->keep = keep;
+    r->scoped = scoped; r->nscope = nscope;
+    r->scope = xmalloc((size_t)(nscope ? nscope : 1) * sizeof(wchar_t *));
+    if (nscope) memcpy(r->scope, scope, (size_t)nscope * sizeof(wchar_t *));
+    r->sort = S.sort; r->desc = S.sort_desc;
+    r->since = S.when > 0 ? now_filetime() - WhenSpan[S.when] * 10000000LL : 0;
+    InterlockedIncrement(&pending);
+    EnterCriticalSection(&req_cs);
+    if (next_req) { query_free(next_req->q); xfree(next_req->scope); xfree(next_req); InterlockedDecrement(&pending); }
+    next_req = r;
+    LeaveCriticalSection(&req_cs);
+    SetEvent(search_wake);
+}
+
+static void search(void) { search_ex(false); }
+
+static const wchar_t *log_name(int i) { return store_str(store, store->ch[store->channel[i]].name); }
 
 static void show_status(void)
 {
@@ -233,19 +360,41 @@ static void show_status(void)
     int with = 0; for (int c = 0; c < store->nch; c++) with += store->ch[c].last_record > 0;
     ReleaseSRWLockShared(&lock);
     thousands(nhits, found, 32); thousands(with, logs, 32);
-    wchar_t idx[200] = L"";
+    wchar_t idx[200] = L"", rng[120] = L"";
     if (indexing) swprintf(idx, 200, L"  ·  indexing: %ld of %ld logs, %lld new events", collect.channels_done, collect.channels_total, (long long)collect.events_added);
-    else if (collect.denied) swprintf(idx, 200, L"  ·  %ld log(s) need administrator rights (Security)", collect.denied);
-    if (search_error[0]) status(L"%ls%ls", search_error, idx);
-    else status(L"%ls events found in %.0f ms  ·  %ls events in %ls logs indexed%ls", found, search_ms, total, logs, idx);
+    else if (collect.denied && !is_admin()) swprintf(idx, 200, L"  ·  %ld log(s) need administrator rights (File > Restart as administrator)", collect.denied);
+    if (range_hi)
+    {
+        wchar_t a[32], b[32]; evt_format_time(range_lo, a, 32); evt_format_time(range_hi, b, 32);
+        swprintf(rng, 120, L"  ·  time range %ls – %ls (Esc on the timeline clears it)", a, b);
+    }
+    const wchar_t *f = S.filter > 0 && S.filter < S.nfilters ? S.filters[S.filter].name : NULL;
+    wchar_t fl[120] = L"";
+    if (f) swprintf(fl, 120, L"  ·  filter: %ls", f);
+    if (S.when > 0) { wcscat_s(fl, 120, L"  ·  "); wcscat_s(fl, 120, WhenNames[S.when]); }
+    status(L"%ls events found in %.0f ms%ls%ls  ·  %ls events in %ls logs indexed%ls", found, search_ms, fl, rng, total, logs, idx);
+}
+
+// The events of the time range chosen (all of them when none).
+static void apply_range(void)
+{
+    xfree(hits);
+    hits = xmalloc((size_t)(nall ? nall : 1) * sizeof(int));
+    nhits = 0;
+    for (int i = 0; i < nall; i++) if (!range_hi || (all_t[i] >= range_lo && all_t[i] < range_hi)) hits[nhits++] = all[i];
 }
 
 // ------------------------------------------------------------------ the selected event
 
-static int selected_hit(void)
+static int selected_row(void) { return ListView_GetNextItem(hlist, -1, LVNI_SELECTED); }
+static int selected_hit(void) { int i = selected_row(); return i >= 0 && i < nhits ? hits[i] : -1; }
+
+static void select_row(int r)
 {
-    int i = ListView_GetNextItem(hlist, -1, LVNI_SELECTED);
-    return i >= 0 && i < nhits ? hits[i] : -1;
+    ListView_SetItemState(hlist, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+    if (r < 0) return;
+    ListView_SetItemState(hlist, r, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    ListView_EnsureVisible(hlist, r, FALSE);
 }
 
 static void crlf(WBuf *b, const wchar_t *s)
@@ -253,11 +402,12 @@ static void crlf(WBuf *b, const wchar_t *s)
     for (const wchar_t *c = s; *c; c++) { if (*c == '\n' && (c == s || c[-1] != '\r')) wb_addc(b, '\r'); wb_addc(b, *c); }
 }
 
-// General: a summary like Event Viewer's, then the message (or the event's data when the publisher has no message).
+// General: a summary like Event Viewer's, then the message (or the event's data when the source has no message).
 static wchar_t *event_text(int i)
 {
     wchar_t when[32], head[1500];
     AcquireSRWLockShared(&lock);
+    if (i >= store->n) { ReleaseSRWLockShared(&lock); return wdup(L""); }
     evt_format_time(store->time[i], when, 32);
     swprintf(head, 1500, L"Log Name:\t%ls\r\nSource:\t\t%ls\r\nLogged:\t\t%ls\r\nEvent ID:\t\t%u\r\nTask Category:\t%ls\r\nLevel:\t\t%ls\r\n"
                          L"User:\t\t%ls\r\nComputer:\t%ls\r\nProcess ID:\t%u\r\nRecord:\t\t%llu\r\n\r\n",
@@ -273,28 +423,24 @@ static wchar_t *event_text(int i)
 
 static wchar_t *event_xml(int i)
 {
-    wchar_t name[300]; uint64_t record;
+    wchar_t name[300]; uint64_t record; bool saved;
     AcquireSRWLockShared(&lock);
-    wcsncpy_s(name, 300, log_name(i), _TRUNCATE); record = store->record[i];
+    if (i >= store->n) { ReleaseSRWLockShared(&lock); return wdup(L""); }
+    wcsncpy_s(name, 300, log_name(i), _TRUNCATE); record = store->record[i]; saved = store->ch[store->channel[i]].saved;
     ReleaseSRWLockShared(&lock);
-    return evt_xml(name, record);
+    wchar_t *xml = saved ? wdup(L"") : evt_xml(name, record);
+    WBuf b; wb_init(&b);   // one element a line
+    if (!*xml) wb_add(&b, saved ? L"The XML of an event of a saved log is not kept." : L"The event is no longer in the log.");
+    for (const wchar_t *c = xml; *c; c++) { if (*c == '<' && c != xml && c[-1] == '>') wb_add(&b, L"\r\n"); wb_addc(&b, *c); }
+    xfree(xml);
+    return b.s;
 }
 
 static void show_detail(void)
 {
     int i = selected_hit();
     if (i < 0) { SetWindowTextW(hdetail, L""); return; }
-    wchar_t *t;
-    if (TabCtrl_GetCurSel(htabs) == 1)
-    {
-        wchar_t *xml = event_xml(i);
-        WBuf b; wb_init(&b);   // one element a line
-        if (!*xml) wb_add(&b, L"The event is no longer in the log.");
-        for (const wchar_t *c = xml; *c; c++) { if (*c == '<' && c != xml && c[-1] == '>') wb_add(&b, L"\r\n"); wb_addc(&b, *c); }
-        xfree(xml);
-        t = b.s;
-    }
-    else t = event_text(i);
+    wchar_t *t = detail_tab == 1 ? event_xml(i) : event_text(i);
     SetWindowTextW(hdetail, t);
     xfree(t);
 }
@@ -321,24 +467,204 @@ static void copy_selected(bool xml)
     status(xml ? L"The event's XML was copied." : L"The event was copied.");
 }
 
-// ------------------------------------------------------------------ the timeline: the events found, by time and level
-
-static void timeline_range(int64_t *lo, int64_t *hi)
+static Theme theme_now(void)
 {
-    // hits are newest first
-    *hi = nhits ? store->time[hits[0]] : 0;
-    *lo = nhits ? store->time[hits[nhits - 1]] : 0;
+    Theme t = { font, dpi, dark, fg, bg, dim, edit_bg, accent, bg_brush, edit_brush };
+    return t;
 }
 
-static int bin_of(int64_t t, int64_t lo, int64_t hi)
+static bool get_event(int k, wchar_t **title, wchar_t **text, wchar_t **xml)
 {
-    if (hi <= lo) return BINS - 1;
-    int b = (int)((double)(t - lo) / (double)(hi - lo) * BINS);
-    return b >= BINS ? BINS - 1 : b < 0 ? 0 : b;
+    if (k < 0 || k >= nhits) return false;
+    select_row(k);
+    wchar_t t[120]; swprintf(t, 120, L"Event Properties  (%d of %d)", k + 1, nhits);
+    *title = wdup(t);
+    *text = event_text(hits[k]);
+    *xml = event_xml(hits[k]);
+    return true;
 }
 
-static LRESULT CALLBACK timeline_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+static void properties(void)
 {
+    int r = selected_row();
+    if (r < 0) return;
+    Theme t = theme_now();
+    dlg_event(hwnd, &t, r, get_event);
+}
+
+// ------------------------------------------------------------------ back, forward, history
+
+static void set_search(const wchar_t *text)
+{
+    navigating = true;
+    SetWindowTextW(hsearch, text);
+    SendMessageW(hsearch, EM_SETSEL, wcslen(text), wcslen(text));
+    navigating = false;
+    KillTimer(hwnd, TIMER_COMMIT);
+    search();
+}
+
+// The search is kept for Back and in the history once it has stayed a moment (or on Enter).
+static void commit_search(void)
+{
+    KillTimer(hwnd, TIMER_COMMIT);
+    wchar_t *t = search_text();
+    if (!t[0] || (navpos >= 0 && !wcscmp(nav[navpos], t))) { xfree(t); return; }
+    for (int i = navpos + 1; i < nnav; i++) xfree(nav[i]);
+    nnav = navpos + 1;
+    nav = xrealloc(nav, ((size_t)nnav + 1) * sizeof(wchar_t *));
+    nav[nnav++] = wdup(t);
+    navpos = nnav - 1;
+    if (S.history_enabled) { history_add(&hist, &nhist, t); history_save(hist, nhist); }
+    xfree(t);
+}
+
+static void go(int delta)
+{
+    commit_search();
+    int to = navpos + delta;
+    if (to < 0 || to >= nnav) return;
+    navpos = to;
+    set_search(nav[navpos]);
+}
+
+// ------------------------------------------------------------------ theme
+
+static bool system_dark(void)
+{
+    DWORD v = 1, size = sizeof(v);
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &v, &size);
+    return v == 0;
+}
+
+// Windows draws the menu bar light: in dark mode it is painted here (the undocumented "UAH" messages that
+// Explorer-style apps use), and the drop-down menus are switched to dark through uxtheme. QuickSearchN's code.
+#define WM_UAHDRAWMENU 0x0091
+#define WM_UAHDRAWMENUITEM 0x0092
+typedef struct { HMENU hmenu; HDC hdc; DWORD flags; } UAHMENU;
+typedef struct { int position; union { struct { DWORD cx, cy; } bar[5]; struct { DWORD cx, cy; } popup[4]; } metrics; struct { DWORD cx[4]; DWORD update : 2; } popupmetrics; } UAHMENUITEM;
+typedef struct { DRAWITEMSTRUCT dis; UAHMENU um; UAHMENUITEM umi; } UAHDRAWMENUITEM;
+
+static void dark_menus(bool on)
+{
+    HMODULE ux = GetModuleHandleW(L"uxtheme.dll");
+    if (!ux) return;
+    typedef int (WINAPI *SetPreferredAppMode)(int mode);   // ordinal 135: 2 = force dark, 3 = force light
+    typedef void (WINAPI *FlushMenuThemes)(void);          // ordinal 136
+    SetPreferredAppMode set = (SetPreferredAppMode)(void *)GetProcAddress(ux, MAKEINTRESOURCEA(135));
+    FlushMenuThemes flush = (FlushMenuThemes)(void *)GetProcAddress(ux, MAKEINTRESOURCEA(136));
+    if (set) set(on ? 2 : 3);
+    if (flush) flush();
+}
+
+static bool draw_menu_bar(UINT msg, LPARAM l)
+{
+    if (!dark) return false;
+    if (msg == WM_UAHDRAWMENU)
+    {
+        UAHMENU *um = (UAHMENU *)l;
+        MENUBARINFO mbi = { sizeof(mbi) };
+        GetMenuBarInfo(hwnd, OBJID_MENU, 0, &mbi);
+        RECT wr; GetWindowRect(hwnd, &wr);
+        RECT r = mbi.rcBar;
+        OffsetRect(&r, -wr.left, -wr.top);
+        r.top -= 1;
+        FillRect(um->hdc, &r, bg_brush);
+        return true;
+    }
+    UAHDRAWMENUITEM *d = (UAHDRAWMENUITEM *)l;
+    wchar_t text[64] = L"";
+    MENUITEMINFOW mi = { sizeof(mi), MIIM_STRING };
+    mi.dwTypeData = text; mi.cch = 63;
+    GetMenuItemInfoW(d->um.hmenu, (UINT)d->umi.position, TRUE, &mi);
+    UINT st = d->dis.itemState;
+    bool hot = (st & (ODS_HOTLIGHT | ODS_SELECTED)) != 0;
+    HBRUSH b = hot ? CreateSolidBrush(hot_bg) : NULL;
+    FillRect(d->um.hdc, &d->dis.rcItem, hot ? b : bg_brush);
+    if (b) DeleteObject(b);
+    SetBkMode(d->um.hdc, TRANSPARENT);
+    SetTextColor(d->um.hdc, (st & (ODS_INACTIVE | ODS_GRAYED | ODS_DISABLED)) ? dim : fg);
+    DrawTextW(d->um.hdc, text, -1, &d->dis.rcItem, DT_CENTER | DT_SINGLELINE | DT_VCENTER | ((st & ODS_NOACCEL) ? DT_HIDEPREFIX : 0));
+    return true;
+}
+
+static void paint_menu_line(void)
+{
+    if (!dark) return;
+    RECT cr; GetClientRect(hwnd, &cr);
+    MapWindowPoints(hwnd, NULL, (POINT *)&cr, 2);
+    RECT wr; GetWindowRect(hwnd, &wr);
+    OffsetRect(&cr, -wr.left, -wr.top);
+    RECT line = cr; line.bottom = line.top; line.top--;
+    HDC dc = GetWindowDC(hwnd);
+    FillRect(dc, &line, bg_brush);
+    ReleaseDC(hwnd, dc);
+}
+
+// The list's header text in the theme's color (the dark header theme alone draws it dim).
+static LRESULT CALLBACK header_text(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data)
+{
+    (void)id; (void)data;
+    if (msg == WM_NOTIFY && ((NMHDR *)l)->hwndFrom == ListView_GetHeader(h) && ((NMHDR *)l)->code == NM_CUSTOMDRAW && dark)
+    {
+        NMCUSTOMDRAW *cd = (NMCUSTOMDRAW *)l;
+        if (cd->dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+        if (cd->dwDrawStage == CDDS_ITEMPREPAINT) { SetTextColor(cd->hdc, fg); return CDRF_DODEFAULT; }
+    }
+    return DefSubclassProc(h, msg, w, l);
+}
+
+static void timeline_theme(void)
+{
+    TimelineStyle st = { font, dpi, S.chart, edit_bg, dark ? RGB(GetRValue(edit_bg) + 10, GetGValue(edit_bg) + 10, GetBValue(edit_bg) + 10) : RGB(238, 241, 246),
+                         fg, dim, line_color, accent };
+    timeline_style(&st);
+}
+
+static void apply_theme(void)
+{
+    // themes: 0 follow Windows, 1 Light, 2 Dark, 3 Gray, 4 Black (light yellow text)
+    dark = S.theme >= 2 || (S.theme == 0 && system_dark());
+    fg = dark ? RGB(230, 230, 230) : GetSysColor(COLOR_WINDOWTEXT);
+    bg = dark ? RGB(32, 32, 32) : GetSysColor(COLOR_BTNFACE);
+    edit_bg = dark ? RGB(45, 45, 45) : GetSysColor(COLOR_WINDOW);
+    dim = dark ? RGB(170, 170, 170) : RGB(90, 90, 90);
+    hot_bg = RGB(62, 62, 62);
+    line_color = dark ? RGB(70, 70, 70) : RGB(200, 200, 200);
+    accent = dark ? RGB(80, 160, 245) : RGB(20, 93, 191);
+    if (S.theme == 3) { bg = RGB(60, 60, 60); edit_bg = RGB(74, 74, 74); dim = RGB(180, 180, 180); hot_bg = RGB(90, 90, 90); line_color = RGB(95, 95, 95); }
+    if (S.theme == 4)
+    {
+        fg = RGB(255, 242, 176); bg = RGB(0, 0, 0); edit_bg = RGB(22, 22, 22); dim = RGB(200, 186, 122);
+        hot_bg = RGB(44, 44, 44); line_color = RGB(60, 60, 60); accent = RGB(255, 200, 60);
+    }
+    if (bg_brush) DeleteObject(bg_brush);
+    if (edit_brush) DeleteObject(edit_brush);
+    bg_brush = CreateSolidBrush(bg); edit_brush = CreateSolidBrush(edit_bg);
+    BOOL on = dark;
+    DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &on, sizeof(on));
+    const wchar_t *ex = dark ? L"DarkMode_Explorer" : L"Explorer";
+    SetWindowTheme(hlist, ex, NULL);
+    SetWindowTheme(ListView_GetHeader(hlist), dark ? L"DarkMode_ItemsView" : NULL, NULL);
+    SetWindowTheme(htree, ex, NULL);
+    SetWindowTheme(hsearch, dark ? L"DarkMode_CFD" : NULL, NULL);
+    SetWindowTheme(hfilter, dark ? L"DarkMode_CFD" : NULL, NULL);
+    SetWindowTheme(hwhen, dark ? L"DarkMode_CFD" : NULL, NULL);
+    SetWindowTheme(hdetail, dark ? L"DarkMode_Explorer" : NULL, NULL);
+    SetWindowTheme(hactions, dark ? L"DarkMode_Explorer" : NULL, NULL);
+    ListView_SetBkColor(hlist, edit_bg); ListView_SetTextBkColor(hlist, edit_bg); ListView_SetTextColor(hlist, fg);
+    TreeView_SetBkColor(htree, edit_bg); TreeView_SetTextColor(htree, fg); TreeView_SetLineColor(htree, line_color);
+    timeline_theme();
+    dark_menus(dark);
+    DrawMenuBar(hwnd);
+    RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+}
+
+// ------------------------------------------------------------------ the General / Details tabs
+
+static LRESULT CALLBACK tabs_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    static const wchar_t *const Names[] = { L"General", L"Details" };
     switch (msg)
     {
     case WM_ERASEBKGND: return 1;
@@ -346,176 +672,515 @@ static LRESULT CALLBACK timeline_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     {
         PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
         RECT rc; GetClientRect(h, &rc);
-        HDC mem = CreateCompatibleDC(dc);
-        HBITMAP bmp = CreateCompatibleBitmap(dc, rc.right, rc.bottom), old = SelectObject(mem, bmp);
-        FillRect(mem, &rc, GetSysColorBrush(COLOR_WINDOW));
-        AcquireSRWLockShared(&lock);
-        int64_t lo, hi; timeline_range(&lo, &hi);
-        int counts[BINS][3] = { 0 }, top = 1;   // per bar: errors (critical too), warnings, the rest
-        for (int i = 0; i < nhits; i++)
+        FillRect(dc, &rc, bg_brush);
+        HGDIOBJ of = SelectObject(dc, font);
+        SetBkMode(dc, TRANSPARENT);
+        int x = 0;
+        for (int k = 0; k < 2; k++)
         {
-            int e = hits[i];
-            if (e >= store->n) continue;
-            uint8_t l = store->level[e];
-            counts[bin_of(store->time[e], lo, hi)][l == 1 || l == 2 ? 0 : l == 3 ? 1 : 2]++;
-        }
-        ReleaseSRWLockShared(&lock);
-        for (int b = 0; b < BINS; b++) { int s = counts[b][0] + counts[b][1] + counts[b][2]; if (s > top) top = s; }
-        SelectObject(mem, font); SetBkMode(mem, TRANSPARENT); SetTextColor(mem, RGB(110, 110, 110));
-        int label = D(16), x0 = D(6), w = rc.right - 2 * x0, base = rc.bottom - label, room = base - D(4);
-        static const COLORREF colors[3] = { RGB(0xe0, 0x3b, 0x3b), RGB(0xf2, 0xa9, 0x1d), RGB(0x2f, 0x86, 0xe6) };
-        for (int b = 0; b < BINS && nhits; b++)
-        {
-            int l = x0 + w * b / BINS, r = x0 + w * (b + 1) / BINS - 1, y = base;
-            for (int k = 2; k >= 0; k--)
+            SIZE sz; GetTextExtentPoint32W(dc, Names[k], (int)wcslen(Names[k]), &sz);
+            RECT t = { x, 0, x + sz.cx + D(24), rc.bottom };
+            if (k == detail_tab)
             {
-                if (!counts[b][k]) continue;
-                int hgt = (int)((double)counts[b][k] / top * room); if (hgt < 1) hgt = 1;
-                RECT bar = { l, y - hgt, r > l ? r : l + 1, y };
-                HBRUSH br = CreateSolidBrush(colors[k]); FillRect(mem, &bar, br); DeleteObject(br);
-                y -= hgt;
+                FillRect(dc, &t, edit_brush);
+                RECT u = { t.left, t.bottom - D(2), t.right, t.bottom };
+                HBRUSH a = CreateSolidBrush(accent); FillRect(dc, &u, a); DeleteObject(a);
             }
+            SetTextColor(dc, k == detail_tab ? fg : dim);
+            DrawTextW(dc, Names[k], -1, &t, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            x = t.right + D(2);
         }
-        RECT axis = { x0, base, x0 + w, base + 1 };
-        FillRect(mem, &axis, GetSysColorBrush(COLOR_3DSHADOW));
-        if (nhits)
-        {
-            wchar_t a[32], z[32];
-            evt_format_time(lo, a, 32); evt_format_time(hi, z, 32);
-            RECT tr = { x0, base + 1, x0 + w, rc.bottom };
-            DrawTextW(mem, a, -1, &tr, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-            DrawTextW(mem, z, -1, &tr, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
-        }
-        else { RECT tr = rc; DrawTextW(mem, L"Timeline: the events found, by time and level", -1, &tr, DT_CENTER | DT_SINGLELINE | DT_VCENTER); }
-        BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem);
+        SelectObject(dc, of);
         EndPaint(h, &ps);
         return 0;
     }
     case WM_LBUTTONDOWN:
     {
-        // a click on a bar selects the newest event of its time
-        if (!nhits) return 0;
-        RECT rc; GetClientRect(h, &rc);
-        int x0 = D(6), w = rc.right - 2 * x0, b = (int)(((short)LOWORD(lp) - x0) * (int64_t)BINS / (w > 0 ? w : 1));
-        int found = -1;
-        AcquireSRWLockShared(&lock);
-        int64_t lo, hi; timeline_range(&lo, &hi);
-        for (int i = 0; i < nhits && found < 0; i++) if (bin_of(store->time[hits[i]], lo, hi) <= b) found = i;
-        ReleaseSRWLockShared(&lock);
-        if (found >= 0)
-        {
-            ListView_SetItemState(hlist, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
-            ListView_SetItemState(hlist, found, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
-            ListView_EnsureVisible(hlist, found, FALSE);
-            SetFocus(hlist);
-        }
+        HDC dc = GetDC(h);
+        HGDIOBJ of = SelectObject(dc, font);
+        SIZE sz; GetTextExtentPoint32W(dc, Names[0], (int)wcslen(Names[0]), &sz);
+        SelectObject(dc, of); ReleaseDC(h, dc);
+        int t = GET_X_LPARAM(lp) < sz.cx + D(24) ? 0 : 1;
+        if (t != detail_tab) { detail_tab = t; InvalidateRect(h, NULL, FALSE); show_detail(); }
         return 0;
     }
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
 
-// ------------------------------------------------------------------ actions (Event Viewer's Actions pane)
+// ------------------------------------------------------------------ Actions (Event Viewer's Actions pane)
 
 static const struct { const wchar_t *text; int cmd; } Actions[] = {
-    { L"Search", 0 }, { L"    Find…\tCtrl+F", CMD_FIND }, { L"    Search syntax\tF1", CMD_SYNTAX }, { L"    Update the index\tF5", CMD_REFRESH },
-    { L"", 0 }, { L"Event", 0 }, { L"    Copy\tCtrl+C", CMD_COPY }, { L"    Copy as XML", CMD_COPY_XML },
-    { L"", 0 }, { L"    About QuickEventSearch", CMD_ABOUT },
+    { L"Search", 0 }, { L"Find…", CMD_FIND }, { L"Filter Current Log…", CMD_ADVANCED }, { L"Search history…", CMD_HISTORY },
+    { L"Search syntax", CMD_SYNTAX }, { L"Update the index", CMD_REFRESH },
+    { L"Filters", 0 }, { L"Add to filters…", CMD_ADD_FILTER }, { L"Organize filters…", CMD_ORGANIZE_FILTERS },
+    { L"Bookmarks", 0 }, { L"Add to bookmarks…", CMD_ADD_BOOKMARK }, { L"Organize bookmarks…", CMD_ORGANIZE_BOOKMARKS },
+    { L"Event", 0 }, { L"Event Properties", CMD_PROPERTIES }, { L"Copy", CMD_COPY }, { L"Copy as XML", CMD_COPY_XML },
+    { L"Timeline", 0 }, { L"Clear the time range", CMD_CLEAR_RANGE }, { L"Show everything", CMD_RESET_ZOOM },
+    { L"QuickEventSearch", 0 }, { L"Settings…", CMD_SETTINGS }, { L"Restart as administrator", CMD_ADMIN }, { L"About", CMD_ABOUT },
 };
+#define NACTIONS ((int)(sizeof(Actions) / sizeof(Actions[0])))
 
-static void about(void)
+static void draw_action(DRAWITEMSTRUCT *d)
 {
-    wchar_t t[600];
-    swprintf(t, 600, L"QuickEventSearch %ls\n\nInstant search in the Windows event logs.\n\nIndex: %ls\nKept: the last %d days.",
-             QES_VERSION_SHORT, index_path, RETENTION_DAYS);
-    MessageBoxW(hwnd, t, L"About QuickEventSearch", MB_OK | MB_ICONINFORMATION);
+    if (d->itemID >= (UINT)NACTIONS) return;
+    bool head = Actions[d->itemID].cmd == 0, sel = (d->itemState & ODS_SELECTED) && !head;
+    HBRUSH b = sel ? CreateSolidBrush(dark ? hot_bg : RGB(204, 228, 247)) : NULL;
+    FillRect(d->hDC, &d->rcItem, sel ? b : edit_brush);
+    if (b) DeleteObject(b);
+    RECT r = d->rcItem; r.left += head ? D(6) : D(18);
+    SetBkMode(d->hDC, TRANSPARENT);
+    SetTextColor(d->hDC, head ? fg : (dark ? accent : RGB(0, 70, 160)));
+    HGDIOBJ of = SelectObject(d->hDC, head ? bold_font : font);
+    if (head && d->itemID) { RECT l = { d->rcItem.left + D(4), d->rcItem.top + D(1), d->rcItem.right - D(4), d->rcItem.top + D(2) }; HBRUSH lb = CreateSolidBrush(line_color); FillRect(d->hDC, &l, lb); DeleteObject(lb); }
+    DrawTextW(d->hDC, Actions[d->itemID].text, -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    SelectObject(d->hDC, of);
 }
 
-static void syntax(void)
+// ------------------------------------------------------------------ columns and sorting
+
+static int col_width(int c) { return D(S.widths[c] > 0 ? S.widths[c] : DefaultWidths[c]); }
+
+static void read_widths(void)
 {
-    MessageBoxW(hwnd,
-        L"Words\tevery word must be found: in the message, source, log, task, data, computer or user (a number is also an event ID)\n"
-        L"a | b\teither (also OR)\n"
-        L"!a\tnot (also NOT)\n"
-        L"< > ( )\tgrouping:  <error | warning> log:system\n"
-        L"\"a b\"\ta phrase\n"
-        L"* ?\twildcards:  fail*start\n\n"
-        L"id:\t4624   4624;4625   4624-4634   >4000\n"
-        L"level:\tcritical  error  warning  information  verbose   (level:critical;error)\n"
-        L"source:\tthe provider:  source:kernel-power\n"
-        L"log:\tthe log:  log:system\n"
-        L"msg: data: task: user: computer: pid: record:\n"
-        L"date:\ttoday  yesterday  last2hours  past3days  thisweek  2026-12-16  2026-12-01..2026-12-16  >2026-12-16t14:00\n\n"
-        L"case: ww: regex: diacritics:   before a term:  case:Error  regex:\"fail(ed|ure)\"\n"
-        L"count:\tat most n results:  count:50 level:error\n\n"
-        L"Search menu: Match case Ctrl+I, Match whole word Ctrl+B, Match diacritics Ctrl+M, Enable regex Ctrl+R.",
-        L"Search syntax", MB_OK);
+    for (int k = 0; k < nshown; k++) { int w = ListView_GetColumnWidth(hlist, k); if (w > 0) S.widths[shown[k]] = U(w); }
 }
 
-static void build_menu(void);
-
-static void command(int id)
+static void sort_arrow(void)
 {
-    switch (id)
+    HWND hd = ListView_GetHeader(hlist);
+    for (int k = 0; k < nshown; k++)
     {
-    case CMD_EXIT: DestroyWindow(hwnd); break;
-    case CMD_REFRESH: SetEvent(wake_indexer); break;
-    case CMD_FIND: SetFocus(hsearch); SendMessageW(hsearch, EM_SETSEL, 0, -1); break;
-    case CMD_COPY: copy_selected(false); break;
-    case CMD_COPY_XML: copy_selected(true); break;
-    case CMD_ABOUT: about(); break;
-    case CMD_SYNTAX: syntax(); break;
-    case CMD_CASE: case CMD_WW: case CMD_DIA: case CMD_REGEX:
-        if (id == CMD_CASE) options.match_case = !options.match_case;
-        else if (id == CMD_WW) options.whole_word = !options.whole_word;
-        else if (id == CMD_DIA) options.diacritics = !options.diacritics;
-        else options.regex = !options.regex;
-        build_menu();
-        search(); show_status(); show_detail();
-        break;
+        HDITEMW it = { HDI_FORMAT };
+        Header_GetItem(hd, k, &it);
+        it.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
+        if (shown[k] == S.sort) it.fmt |= S.sort_desc ? HDF_SORTDOWN : HDF_SORTUP;
+        Header_SetItem(hd, k, &it);
     }
 }
 
-// ------------------------------------------------------------------ layout
+static void build_columns(void)
+{
+    if (nshown) read_widths();
+    while (ListView_DeleteColumn(hlist, 0)) {}
+    nshown = 0;
+    for (int c = 0; c < COL_COUNT; c++) if (c < COL_FIXED || S.columns[c]) shown[nshown++] = c;
+    for (int k = 0; k < nshown; k++)
+    {
+        int c = shown[k];
+        LVCOLUMNW lc = { LVCF_TEXT | LVCF_WIDTH | LVCF_FMT };
+        lc.pszText = (wchar_t *)column_label(c); lc.cx = col_width(c);
+        lc.fmt = c == COL_ID || c == COL_PID || c == COL_RECORD ? LVCFMT_RIGHT : LVCFMT_LEFT;
+        ListView_InsertColumn(hlist, k, &lc);
+    }
+    sort_arrow();
+}
+
+static void set_sort(int col, int dir)   // dir: 1 descending, 0 ascending, -1 toggle (or the column's natural order)
+{
+    if (col < 0 || col >= COL_COUNT) return;
+    if (dir < 0) S.sort_desc = col == S.sort ? !S.sort_desc : (col == COL_TIME || col == COL_RECORD);
+    else S.sort_desc = dir == 1;
+    S.sort = col;
+    sort_arrow();
+    save_settings();
+    search();
+}
+
+// ------------------------------------------------------------------ menus
+
+static void item(HMENU m, UINT id, const wchar_t *text, bool checked) { AppendMenuW(m, MF_STRING | (checked ? MF_CHECKED : 0), id, text); }
+
+static void fill_filters(void)
+{
+    SendMessageW(hfilter, CB_RESETCONTENT, 0, 0);
+    for (int i = 0; i < S.nfilters; i++) SendMessageW(hfilter, CB_ADDSTRING, 0, (LPARAM)S.filters[i].name);
+    SendMessageW(hfilter, CB_SETCURSEL, (WPARAM)S.filter, 0);
+}
+
+static void build_menu(void)
+{
+    HMENU old = GetMenu(hwnd);
+    HMENU bar = CreateMenu(), file = CreatePopupMenu(), edit = CreatePopupMenu(), view = CreatePopupMenu(), srch = CreatePopupMenu(),
+          bm = CreatePopupMenu(), help = CreatePopupMenu(), colsm = CreatePopupMenu(), sortm = CreatePopupMenu(), whenm = CreatePopupMenu(),
+          chartm = CreatePopupMenu();
+    item(file, CMD_SETTINGS, L"&Settings…\tCtrl+P", false);
+    item(file, CMD_REFRESH, L"&Update the index\tF5", false);
+    item(file, CMD_REBUILD, L"&Rebuild the index", false);
+    if (!is_admin()) item(file, CMD_ADMIN, L"Restart as &administrator", false);
+    AppendMenuW(file, MF_SEPARATOR, 0, NULL);
+    item(file, CMD_EXIT, L"E&xit", false);
+
+    item(edit, CMD_PROPERTIES, L"Event &Properties\tEnter", false);
+    item(edit, CMD_COPY, L"&Copy\tCtrl+C", false);
+    item(edit, CMD_COPY_XML, L"Copy as &XML\tCtrl+Shift+C", false);
+
+    for (int c = COL_FIXED; c < COL_COUNT; c++) item(colsm, CMD_COLUMN + c, column_label(c), S.columns[c]);
+    AppendMenuW(view, MF_POPUP, (UINT_PTR)colsm, L"&Columns");
+    for (int c = 0; c < COL_COUNT; c++)
+    {
+        wchar_t t[64];
+        if (c < 9) swprintf(t, 64, L"%ls\tCtrl+%d", column_label(c), c + 1); else wcscpy(t, column_label(c));
+        item(sortm, CMD_SORT + c, t, S.sort == c);
+    }
+    AppendMenuW(sortm, MF_SEPARATOR, 0, NULL);
+    item(sortm, CMD_ASC, L"&Ascending", !S.sort_desc);
+    item(sortm, CMD_DESC, L"&Descending", S.sort_desc);
+    AppendMenuW(view, MF_POPUP, (UINT_PTR)sortm, L"&Sort by");
+    static const wchar_t *const Charts[] = { L"&Bars", L"&Lines", L"&Area", L"&Heat map (day × hour)" };
+    for (int k = 0; k < 4; k++) item(chartm, CMD_CHART + k, Charts[k], S.chart == k);
+    AppendMenuW(chartm, MF_SEPARATOR, 0, NULL);
+    item(chartm, CMD_RESET_ZOOM, L"&Show everything", false);
+    item(chartm, CMD_ZOOM_RANGE, L"&Zoom to the time range", false);
+    item(chartm, CMD_CLEAR_RANGE, L"&Clear the time range", false);
+    AppendMenuW(view, MF_POPUP, (UINT_PTR)chartm, L"&Timeline");
+    AppendMenuW(view, MF_SEPARATOR, 0, NULL);
+    static const wchar_t *const Themes[] = { L"System theme", L"Light", L"Dark", L"Gray", L"Black" };
+    for (int k = 0; k < 5; k++) item(view, CMD_THEME + k, Themes[k], S.theme == k);
+
+    item(srch, CMD_FIND, L"&Find…\tCtrl+F", false);
+    AppendMenuW(srch, MF_SEPARATOR, 0, NULL);
+    item(srch, CMD_CASE, L"Match &case\tCtrl+I", S.options.match_case);
+    item(srch, CMD_WW, L"Match &whole word\tCtrl+B", S.options.whole_word);
+    item(srch, CMD_DIA, L"Match &diacritics\tCtrl+M", S.options.diacritics);
+    item(srch, CMD_REGEX, L"Enable &regex\tCtrl+R", S.options.regex);
+    AppendMenuW(srch, MF_SEPARATOR, 0, NULL);
+    for (int k = 0; k < 6; k++) item(whenm, CMD_WHEN + k, WhenNames[k], S.when == k);
+    AppendMenuW(srch, MF_POPUP, (UINT_PTR)whenm, L"&When");
+    for (int i = 0; i < S.nfilters && i < 200; i++)
+    {
+        WBuf t; wb_init(&t);
+        for (const wchar_t *c = S.filters[i].name; *c; c++) { if (*c == '&') wb_addc(&t, '&'); wb_addc(&t, *c); }
+        item(srch, CMD_FILTER + i, t.s, S.filter == i);
+        wb_free(&t);
+    }
+    AppendMenuW(srch, MF_SEPARATOR, 0, NULL);
+    item(srch, CMD_ADVANCED, L"Filter Current &Log…\tCtrl+Shift+F", false);
+    item(srch, CMD_ADD_FILTER, L"&Add to filters…", false);
+    item(srch, CMD_ORGANIZE_FILTERS, L"&Organize filters…", false);
+    AppendMenuW(srch, MF_SEPARATOR, 0, NULL);
+    item(srch, CMD_HISTORY, L"Search &history…\tCtrl+H", false);
+    item(srch, CMD_BACK, L"&Back\tAlt+Left", false);
+    item(srch, CMD_FORWARD, L"&Forward\tAlt+Right", false);
+
+    item(bm, CMD_ADD_BOOKMARK, L"&Add to bookmarks…\tCtrl+D", false);
+    item(bm, CMD_ORGANIZE_BOOKMARKS, L"&Organize bookmarks…\tCtrl+Shift+B", false);
+    if (S.nbookmarks > 0) AppendMenuW(bm, MF_SEPARATOR, 0, NULL);
+    for (int i = 0; i < S.nbookmarks && i < 400; i++)
+    {
+        WBuf t; wb_init(&t);
+        for (const wchar_t *c = S.bookmarks[i].name; *c; c++) { if (*c == '&') wb_addc(&t, '&'); wb_addc(&t, *c); }
+        item(bm, CMD_BOOKMARK + i, t.s, false);
+        wb_free(&t);
+    }
+
+    item(help, CMD_SYNTAX, L"&Search syntax\tF1", false);
+    item(help, CMD_ABOUT, L"&About QuickEventSearch", false);
+
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)file, L"&File");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)edit, L"&Edit");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"&View");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)srch, L"&Search");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)bm, L"&Bookmarks");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)help, L"&Help");
+    SetMenu(hwnd, bar);
+    if (old) DestroyMenu(old);
+}
+
+static void update_menu(HMENU m)
+{
+    EnableMenuItem(m, CMD_BACK, MF_BYCOMMAND | (navpos > 0 ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(m, CMD_FORWARD, MF_BYCOMMAND | (navpos + 1 < nnav ? MF_ENABLED : MF_GRAYED));
+    bool sel = selected_hit() >= 0;
+    UINT e = MF_BYCOMMAND | (sel ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, CMD_PROPERTIES, e); EnableMenuItem(m, CMD_COPY, e); EnableMenuItem(m, CMD_COPY_XML, e);
+    EnableMenuItem(m, CMD_CLEAR_RANGE, MF_BYCOMMAND | (range_hi ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(m, CMD_ZOOM_RANGE, MF_BYCOMMAND | (range_hi ? MF_ENABLED : MF_GRAYED));
+}
+
+static HACCEL make_accelerators(void)
+{
+    ACCEL a[] = {
+        { FCONTROL | FVIRTKEY, 'P', CMD_SETTINGS }, { FCONTROL | FVIRTKEY, VK_OEM_COMMA, CMD_SETTINGS2 },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'C', CMD_COPY_XML }, { FVIRTKEY, VK_F5, CMD_REFRESH }, { FCONTROL | FVIRTKEY, 'F', CMD_FIND },
+        { FCONTROL | FVIRTKEY, 'I', CMD_CASE }, { FCONTROL | FVIRTKEY, 'B', CMD_WW },
+        { FCONTROL | FVIRTKEY, 'M', CMD_DIA }, { FCONTROL | FVIRTKEY, 'R', CMD_REGEX },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'F', CMD_ADVANCED }, { FCONTROL | FVIRTKEY, 'H', CMD_HISTORY },
+        { FALT | FVIRTKEY, VK_LEFT, CMD_BACK }, { FALT | FVIRTKEY, VK_RIGHT, CMD_FORWARD },
+        { FCONTROL | FVIRTKEY, 'D', CMD_ADD_BOOKMARK }, { FCONTROL | FSHIFT | FVIRTKEY, 'B', CMD_ORGANIZE_BOOKMARKS },
+        { FVIRTKEY, VK_F1, CMD_SYNTAX },
+        { FCONTROL | FVIRTKEY, '1', CMD_SORT + 0 }, { FCONTROL | FVIRTKEY, '2', CMD_SORT + 1 }, { FCONTROL | FVIRTKEY, '3', CMD_SORT + 2 },
+        { FCONTROL | FVIRTKEY, '4', CMD_SORT + 3 }, { FCONTROL | FVIRTKEY, '5', CMD_SORT + 4 }, { FCONTROL | FVIRTKEY, '6', CMD_SORT + 5 },
+        { FCONTROL | FVIRTKEY, '7', CMD_SORT + 6 }, { FCONTROL | FVIRTKEY, '8', CMD_SORT + 7 }, { FCONTROL | FVIRTKEY, '9', CMD_SORT + 8 },
+    };
+    return CreateAcceleratorTableW(a, (int)(sizeof(a) / sizeof(a[0])));
+}
+
+// ------------------------------------------------------------------ tray, hotkey, restart
+
+static void tray_add(void)
+{
+    memset(&tray, 0, sizeof(tray));
+    tray.cbSize = sizeof(tray);
+    tray.hWnd = hwnd; tray.uID = 1;
+    tray.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    tray.uCallbackMessage = WM_APP_TRAY;
+    tray.hIcon = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+    wcscpy(tray.szTip, L"QuickEventSearch");
+    Shell_NotifyIconW(NIM_ADD, &tray);
+}
+
+static void show_window(void)
+{
+    ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+    SetForegroundWindow(hwnd);
+    SetFocus(hsearch);
+}
+
+static void hide_window(void) { ShowWindow(hwnd, SW_HIDE); }
+
+static void register_hotkey(void)
+{
+    UnregisterHotKey(hwnd, HOTKEY_ID);
+    if (S.hotkey_enabled && S.hotkey_vk && !RegisterHotKey(hwnd, HOTKEY_ID, S.hotkey_mods | MOD_NOREPEAT, S.hotkey_vk))
+        status(L"The hotkey %ls is used by another program.", S.hotkey);
+}
+
+static void restart_as_admin(void)
+{
+    wchar_t exe[MAX_PATH]; GetModuleFileNameW(NULL, exe, MAX_PATH);
+    save_settings();
+    if (instance_mutex) { CloseHandle(instance_mutex); instance_mutex = NULL; }   // the new copy must not find this one
+    SHELLEXECUTEINFOW se = { sizeof(se) };
+    se.lpVerb = L"runas"; se.lpFile = exe; se.nShow = SW_SHOWNORMAL; se.hwnd = hwnd;
+    if (ShellExecuteExW(&se)) { DestroyWindow(hwnd); return; }
+    instance_mutex = CreateMutexW(NULL, TRUE, L"Local\\QuickEventSearch.Instance");
+    status(L"Not restarted: %ls", GetLastError() == ERROR_CANCELLED ? L"cancelled." : L"Windows refused.");
+}
+
+// ------------------------------------------------------------------ commands
+
+static void open_bookmark(int i)
+{
+    if (i < 0 || i >= S.nbookmarks) return;
+    Bookmark *b = &S.bookmarks[i];
+    if (b->filter && b->filter[0])
+        for (int k = 0; k < S.nfilters; k++) if (!wcscmp(S.filters[k].name, b->filter)) { S.filter = k; SendMessageW(hfilter, CB_SETCURSEL, (WPARAM)k, 0); }
+    if (b->sort >= 0 && b->sort < COL_COUNT) { S.sort = b->sort; S.sort_desc = b->desc; sort_arrow(); }
+    set_search(b->search ? b->search : L"");
+    commit_search();
+    build_menu();
+}
+
+static void layout(void);
+
+static void command(int id)
+{
+    if (dlg_busy() && id != CMD_EXIT && id != CMD_SHOW && id != CMD_REFRESH) return;   // one dialog at a time
+    Theme t = theme_now();
+    switch (id)
+    {
+    case CMD_EXIT: DestroyWindow(hwnd); break;
+    case CMD_SHOW: show_window(); break;
+    case CMD_REFRESH: SetEvent(wake_indexer); status(L"Updating the index…"); break;
+    case CMD_REBUILD:
+        if (MessageBoxW(hwnd, L"Read every log again from the start? The index is searchable meanwhile.", L"Rebuild the index", MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
+        { InterlockedExchange(&rebuild_requested, 1); SetEvent(wake_indexer); }
+        break;
+    case CMD_ADMIN: restart_as_admin(); break;
+    case CMD_FIND: SetFocus(hsearch); SendMessageW(hsearch, EM_SETSEL, 0, -1); break;
+    case CMD_COPY: copy_selected(false); break;
+    case CMD_COPY_XML: copy_selected(true); break;
+    case CMD_PROPERTIES: properties(); break;
+    case CMD_ABOUT:
+    {
+        AcquireSRWLockShared(&lock);
+        int64_t n = store_live(store); int logs = 0; for (int c = 0; c < store->nch; c++) logs += store->ch[c].last_record > 0;
+        ReleaseSRWLockShared(&lock);
+        dlg_about(hwnd, &t, index_path, n, logs);
+        break;
+    }
+    case CMD_SYNTAX: dlg_syntax(hwnd, &t); break;
+    case CMD_CASE: case CMD_WW: case CMD_DIA: case CMD_REGEX:
+        if (id == CMD_CASE) S.options.match_case = !S.options.match_case;
+        else if (id == CMD_WW) S.options.whole_word = !S.options.whole_word;
+        else if (id == CMD_DIA) S.options.diacritics = !S.options.diacritics;
+        else S.options.regex = !S.options.regex;
+        save_settings(); build_menu(); search();
+        break;
+    case CMD_SETTINGS: case CMD_SETTINGS2:
+    {
+        int action = 0;
+        if (dlg_settings(hwnd, &t, &S, index_path, &action))
+        {
+            InterlockedExchange(&retention_days, S.retention_days);
+            apply_theme(); build_columns(); build_menu(); register_hotkey(); search();
+            if (action == 1) { InterlockedExchange(&rebuild_requested, 1); SetEvent(wake_indexer); }
+            if (action == 2) restart_as_admin();
+        }
+        break;
+    }
+    case CMD_ADVANCED:
+    {
+        wchar_t *q = dlg_advanced(hwnd, &t, scope_log);
+        if (q) { set_search(q); commit_search(); xfree(q); }
+        break;
+    }
+    case CMD_HISTORY:
+    {
+        wchar_t *q = dlg_history(hwnd, &t, &S, &hist, &nhist);
+        if (q) { set_search(q); commit_search(); xfree(q); }
+        break;
+    }
+    case CMD_BACK: go(-1); break;
+    case CMD_FORWARD: go(1); break;
+    case CMD_ADD_FILTER: case CMD_ORGANIZE_FILTERS:
+    {
+        wchar_t *cur = id == CMD_ADD_FILTER ? search_text() : NULL;
+        if (dlg_filters(hwnd, &t, &S, cur)) { fill_filters(); build_menu(); search(); }
+        xfree(cur);
+        break;
+    }
+    case CMD_ADD_BOOKMARK:
+    {
+        wchar_t *cur = search_text();
+        if (dlg_add_bookmark(hwnd, &t, &S, cur)) build_menu();
+        xfree(cur);
+        break;
+    }
+    case CMD_ORGANIZE_BOOKMARKS:
+    {
+        int open = -1;
+        if (dlg_bookmarks(hwnd, &t, &S, &open)) { build_menu(); open_bookmark(open); }
+        break;
+    }
+    case CMD_ASC: set_sort(S.sort, 0); build_menu(); break;
+    case CMD_DESC: set_sort(S.sort, 1); build_menu(); break;
+    case CMD_CLEAR_RANGE:
+        range_lo = range_hi = 0; timeline_set_range(0, 0);
+        apply_range(); ListView_SetItemCountEx(hlist, nhits, 0); InvalidateRect(hlist, NULL, TRUE); show_status(); show_detail();
+        break;
+    case CMD_ZOOM_RANGE: timeline_zoom_to_range(); break;
+    case CMD_RESET_ZOOM: timeline_reset_zoom(); break;
+    default:
+        if (id >= CMD_THEME && id < CMD_THEME + 5) { S.theme = id - CMD_THEME; save_settings(); apply_theme(); build_menu(); }
+        else if (id >= CMD_CHART && id < CMD_CHART + 4) { S.chart = id - CMD_CHART; save_settings(); timeline_theme(); build_menu(); }
+        else if (id >= CMD_WHEN && id < CMD_WHEN + 6) { S.when = id - CMD_WHEN; SendMessageW(hwhen, CB_SETCURSEL, (WPARAM)S.when, 0); save_settings(); build_menu(); search(); }
+        else if (id >= CMD_COLUMN && id < CMD_COLUMN + COL_COUNT) { int c = id - CMD_COLUMN; if (c >= COL_FIXED) { S.columns[c] = !S.columns[c]; build_columns(); save_settings(); build_menu(); InvalidateRect(hlist, NULL, TRUE); } }
+        else if (id >= CMD_SORT && id < CMD_SORT + COL_COUNT) { set_sort(id - CMD_SORT, -1); build_menu(); }
+        else if (id >= CMD_FILTER && id < CMD_FILTER + 200 && id - CMD_FILTER < S.nfilters) { S.filter = id - CMD_FILTER; fill_filters(); save_settings(); build_menu(); search(); }
+        else if (id >= CMD_BOOKMARK && id < CMD_BOOKMARK + 400) open_bookmark(id - CMD_BOOKMARK);
+    }
+}
+
+static void list_menu(POINT pt)
+{
+    HMENU m = CreatePopupMenu();
+    item(m, CMD_PROPERTIES, L"Event &Properties\tEnter", false);
+    item(m, CMD_COPY, L"&Copy\tCtrl+C", false);
+    item(m, CMD_COPY_XML, L"Copy as &XML\tCtrl+Shift+C", false);
+    update_menu(m);
+    SetMenuDefaultItem(m, CMD_PROPERTIES, FALSE);
+    int id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
+    DestroyMenu(m);
+    if (id) command(id);
+}
+
+static void timeline_menu(POINT pt)
+{
+    HMENU m = CreatePopupMenu();
+    static const wchar_t *const Charts[] = { L"&Bars", L"&Lines", L"&Area", L"&Heat map (day × hour)" };
+    for (int k = 0; k < 4; k++) item(m, CMD_CHART + k, Charts[k], S.chart == k);
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    item(m, CMD_RESET_ZOOM, L"&Show everything\tdouble-click", false);
+    item(m, CMD_ZOOM_RANGE, L"&Zoom to the time range", false);
+    item(m, CMD_CLEAR_RANGE, L"&Clear the time range\tEsc", false);
+    update_menu(m);
+    int id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
+    DestroyMenu(m);
+    if (id) command(id);
+}
+
+// ------------------------------------------------------------------ layout, with the bars between the panes
 
 static void make_font(void)
 {
     NONCLIENTMETRICSW m = { sizeof(m) };
-    SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(m), &m, 0, dpi);
+    SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(m), &m, 0, (UINT)dpi);
     if (font) DeleteObject(font);
+    if (bold_font) DeleteObject(bold_font);
     font = CreateFontIndirectW(&m.lfMessageFont);
-    HWND all[] = { hsearch, htree, hlist, htabs, hdetail, hactions, hstatus };
-    for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) if (all[i]) SendMessageW(all[i], WM_SETFONT, (WPARAM)font, TRUE);
+    m.lfMessageFont.lfWeight = FW_BOLD;
+    bold_font = CreateFontIndirectW(&m.lfMessageFont);
+    HWND ctl[] = { hsearch, hfilter, hwhen, htree, hlist, hdetail, hactions };
+    for (size_t i = 0; i < sizeof(ctl) / sizeof(ctl[0]); i++) if (ctl[i]) SendMessageW(ctl[i], WM_SETFONT, (WPARAM)font, TRUE);
+    if (hactions) SendMessageW(hactions, LB_SETITEMHEIGHT, 0, D(22));
+    timeline_theme();
 }
+
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 static void layout(void)
 {
     RECT rc; GetClientRect(hwnd, &rc);
-    SendMessageW(hstatus, WM_SIZE, 0, 0);
-    RECT sr; GetWindowRect(hstatus, &sr);
-    int W = rc.right, H = rc.bottom - (sr.bottom - sr.top), gap = D(4);
-    int sh = D(26), left = W * 22 / 100, right = W * 17 / 100;
-    if (left < D(180)) left = D(180);
-    if (right < D(160)) right = D(160);
-    int cx = left + gap, cw = W - left - right - 2 * gap;
-    int y = gap + sh + gap;
-    MoveWindow(hsearch, cx, gap, cw, sh, TRUE);
+    int sbh = D(24), W = rc.right, H = rc.bottom - sbh, g = D(5);
+    status_rect = (RECT){ 0, H, W, rc.bottom };
+    int left = clampi(D(S.left_w), D(120), W / 2), right = clampi(D(S.right_w), D(120), W / 3);
+    if (W - left - right - 2 * g < D(300)) { left = D(120); right = D(120); }
+    int cx = left + g, cw = W - left - right - 2 * g;
+    int sh = D(26), fw = D(170), ww = D(110);
+    MoveWindow(hsearch, cx, g, cw - fw - ww - 2 * g, sh, TRUE);
+    MoveWindow(hfilter, cx + cw - fw - ww - g, g, fw, D(400), TRUE);
+    MoveWindow(hwhen, cx + cw - ww, g, ww, D(400), TRUE);
     MoveWindow(htree, 0, 0, left, H, TRUE);
     MoveWindow(hactions, W - right, 0, right, H, TRUE);
-    int tl = D(72), rest = H - y - tl - gap, lh = rest * 55 / 100;
+    int y = g + sh + g, rest = H - y;
+    int tl = clampi(D(S.timeline_h), D(40), rest / 2);
     MoveWindow(htimeline, cx, y, cw, tl, TRUE);
-    y += tl + gap;
+    splits[SPLIT_TIMELINE] = (RECT){ cx, y + tl, cx + cw, y + tl + g };
+    y += tl + g;
+    int th = D(26), below = H - y - g - th;
+    int dh = clampi(below * S.detail_pct / 100, D(60), below - D(80));
+    int lh = below - dh;
     MoveWindow(hlist, cx, y, cw, lh, TRUE);
-    y += lh + gap;
-    MoveWindow(htabs, cx, y, cw, H - y, TRUE);
-    RECT tr = { 0, 0, cw, H - y }; TabCtrl_AdjustRect(htabs, FALSE, &tr);
-    MoveWindow(hdetail, cx + tr.left, y + tr.top, tr.right - tr.left, tr.bottom - tr.top, TRUE);
+    splits[SPLIT_DETAIL] = (RECT){ cx, y + lh, cx + cw, y + lh + g };
+    y += lh + g;
+    MoveWindow(htabs, cx, y, cw, th, TRUE);
+    MoveWindow(hdetail, cx, y + th, cw, H - y - th, TRUE);
+    splits[SPLIT_LEFT] = (RECT){ left, 0, left + g, H };
+    splits[SPLIT_RIGHT] = (RECT){ W - right - g, 0, W - right, H };
+    InvalidateRect(hwnd, NULL, TRUE);
+}
+
+static int split_at(POINT p)
+{
+    for (int k = 0; k < SPLIT_COUNT; k++) if (PtInRect(&splits[k], p)) return k;
+    return SPLIT_NONE;
+}
+
+static void drag_to(POINT p)
+{
+    RECT rc; GetClientRect(hwnd, &rc);
+    switch (dragging)
+    {
+    case SPLIT_LEFT: S.left_w = U(clampi(p.x, D(120), rc.right / 2)); break;
+    case SPLIT_RIGHT: S.right_w = U(clampi(rc.right - p.x, D(120), rc.right / 3)); break;
+    case SPLIT_TIMELINE: { RECT t; GetWindowRect(htimeline, &t); MapWindowPoints(NULL, hwnd, (POINT *)&t, 2); S.timeline_h = U(clampi(p.y - t.top, D(40), D(600))); break; }
+    case SPLIT_DETAIL:
+    {
+        RECT l, d; GetWindowRect(hlist, &l); GetWindowRect(hdetail, &d);
+        MapWindowPoints(NULL, hwnd, (POINT *)&l, 2); MapWindowPoints(NULL, hwnd, (POINT *)&d, 2);
+        int total = d.bottom - l.top;
+        if (total > 0) S.detail_pct = clampi((d.bottom - p.y) * 100 / total, 10, 80);
+        break;
+    }
+    }
+    layout();
 }
 
 static HIMAGELIST level_icons(void)
 {
-    int s = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+    int s = GetSystemMetricsForDpi(SM_CXSMICON, (UINT)dpi);
     HIMAGELIST il = ImageList_Create(s, s, ILC_COLOR32 | ILC_MASK, 3, 0);
     const wchar_t *ids[] = { IDI_ERROR, IDI_WARNING, IDI_INFORMATION };
     for (int i = 0; i < 3; i++)
@@ -535,71 +1200,28 @@ static HWND child(const wchar_t *cls, const wchar_t *text, DWORD style, DWORD ex
 static void create_children(void)
 {
     hsearch = child(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, IDC_SEARCH);
-    SendMessageW(hsearch, EM_SETCUEBANNER, TRUE, (LPARAM)L"Search the events: words, id:4625, level:error, source:, log:, date:today …  (F1: syntax)");
+    SendMessageW(hsearch, EM_SETCUEBANNER, TRUE, (LPARAM)L"Search the events: words, id:4625, level:error, source:, log:, date:today, crash: …  (F1: syntax)");
+    hfilter = child(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 0, IDC_FILTER);
+    hwhen = child(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 0, IDC_WHEN);
+    for (int k = 0; k < 6; k++) SendMessageW(hwhen, CB_ADDSTRING, 0, (LPARAM)WhenNames[k]);
+    SendMessageW(hwhen, CB_SETCURSEL, (WPARAM)S.when, 0);
     htree = child(WC_TREEVIEWW, L"", WS_TABSTOP | TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS, WS_EX_CLIENTEDGE, IDC_TREE);
-    SetWindowTheme(htree, L"Explorer", NULL);
-    htimeline = child(TIMELINE_CLASS, L"", 0, WS_EX_CLIENTEDGE, IDC_TIMELINE);
+    htimeline = child(TIMELINE_CLASS, L"", WS_TABSTOP, WS_EX_CLIENTEDGE, IDC_TIMELINE);
     hlist = child(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS | LVS_SINGLESEL, WS_EX_CLIENTEDGE, IDC_LIST);
     ListView_SetExtendedListViewStyle(hlist, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_HEADERDRAGDROP);
-    SetWindowTheme(hlist, L"Explorer", NULL);
-    static const struct { const wchar_t *name; int w; } cols[] = {
-        { L"Level", 105 }, { L"Date and Time", 140 }, { L"Source", 200 }, { L"Event ID", 65 }, { L"Task Category", 130 }, { L"Log", 160 } };
-    for (int i = 0; i < 6; i++)
-    {
-        LVCOLUMNW c = { LVCF_TEXT | LVCF_WIDTH | LVCF_FMT };
-        c.pszText = (wchar_t *)cols[i].name; c.cx = D(cols[i].w); c.fmt = i == 3 ? LVCFMT_RIGHT : LVCFMT_LEFT;
-        ListView_InsertColumn(hlist, i, &c);
-    }
+    SetWindowSubclass(hlist, header_text, 0, 0);
     ListView_SetImageList(hlist, level_icons(), LVSIL_SMALL);
-    htabs = child(WC_TABCONTROLW, L"", WS_CLIPSIBLINGS, 0, IDC_TABS);
-    TCITEMW ti = { TCIF_TEXT };
-    ti.pszText = L"General"; TabCtrl_InsertItem(htabs, 0, &ti);
-    ti.pszText = L"Details"; TabCtrl_InsertItem(htabs, 1, &ti);
+    htabs = child(TABS_CLASS, L"", 0, 0, IDC_TABS);
     hdetail = child(L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, WS_EX_CLIENTEDGE, IDC_DETAIL);
-    SetWindowPos(hdetail, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-    hactions = child(L"LISTBOX", L"", WS_VSCROLL | LBS_NOTIFY | LBS_USETABSTOPS | LBS_NOINTEGRALHEIGHT, WS_EX_CLIENTEDGE, IDC_ACTIONS);
-    for (size_t i = 0; i < sizeof(Actions) / sizeof(Actions[0]); i++) SendMessageW(hactions, LB_ADDSTRING, 0, (LPARAM)Actions[i].text);
-    hstatus = child(STATUSCLASSNAMEW, L"", SBARS_SIZEGRIP, 0, IDC_STATUS);
+    hactions = child(L"LISTBOX", L"", WS_VSCROLL | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT, WS_EX_CLIENTEDGE, IDC_ACTIONS);
+    for (int i = 0; i < NACTIONS; i++)
+        if (Actions[i].cmd != CMD_ADMIN || !is_admin()) SendMessageW(hactions, LB_ADDSTRING, 0, (LPARAM)i);
     make_font();
+    fill_filters();
+    build_columns();
 }
 
-static void build_menu(void)
-{
-    HMENU old = GetMenu(hwnd);
-    HMENU bar = CreateMenu(), file = CreatePopupMenu(), action = CreatePopupMenu(), srch = CreatePopupMenu(), help = CreatePopupMenu();
-    AppendMenuW(file, MF_STRING, CMD_EXIT, L"E&xit");
-    AppendMenuW(action, MF_STRING, CMD_REFRESH, L"&Update the index\tF5");
-    AppendMenuW(action, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(action, MF_STRING, CMD_COPY, L"&Copy\tCtrl+C");
-    AppendMenuW(action, MF_STRING, CMD_COPY_XML, L"Copy as &XML");
-    AppendMenuW(srch, MF_STRING, CMD_FIND, L"&Find…\tCtrl+F");
-    AppendMenuW(srch, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(srch, MF_STRING | (options.match_case ? MF_CHECKED : 0), CMD_CASE, L"Match &case\tCtrl+I");
-    AppendMenuW(srch, MF_STRING | (options.whole_word ? MF_CHECKED : 0), CMD_WW, L"Match &whole word\tCtrl+B");
-    AppendMenuW(srch, MF_STRING | (options.diacritics ? MF_CHECKED : 0), CMD_DIA, L"Match &diacritics\tCtrl+M");
-    AppendMenuW(srch, MF_STRING | (options.regex ? MF_CHECKED : 0), CMD_REGEX, L"Enable &regex\tCtrl+R");
-    AppendMenuW(help, MF_STRING, CMD_SYNTAX, L"&Search syntax\tF1");
-    AppendMenuW(help, MF_STRING, CMD_ABOUT, L"&About QuickEventSearch");
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)file, L"&File");
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)action, L"&Action");
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)srch, L"&Search");
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)help, L"&Help");
-    SetMenu(hwnd, bar);
-    if (old) DestroyMenu(old);
-}
-
-// QuickSearch's shortcuts for what M1 has (M2: all of them).
-static HACCEL make_accelerators(void)
-{
-    ACCEL a[] = {
-        { FVIRTKEY, VK_F5, CMD_REFRESH }, { FCONTROL | FVIRTKEY, 'F', CMD_FIND }, { FVIRTKEY, VK_F1, CMD_SYNTAX },
-        { FCONTROL | FVIRTKEY, 'I', CMD_CASE }, { FCONTROL | FVIRTKEY, 'B', CMD_WW }, { FCONTROL | FVIRTKEY, 'M', CMD_DIA },
-        { FCONTROL | FVIRTKEY, 'R', CMD_REGEX },
-    };
-    return CreateAcceleratorTableW(a, (int)(sizeof(a) / sizeof(a[0])));
-}
-
-// ------------------------------------------------------------------ the window
+// ------------------------------------------------------------------ the list
 
 static void list_text(NMLVDISPINFOW *d)
 {
@@ -610,120 +1232,333 @@ static void list_text(NMLVDISPINFOW *d)
     if (e >= store->n) { ReleaseSRWLockShared(&lock); return; }
     uint8_t l = store->level[e];
     if (d->item.mask & LVIF_IMAGE) d->item.iImage = l == 1 || l == 2 ? 0 : l == 3 ? 1 : 2;
-    if (d->item.mask & LVIF_TEXT)
+    if ((d->item.mask & LVIF_TEXT) && d->item.iSubItem < nshown)
     {
         wchar_t *o = d->item.pszText; int cap = d->item.cchTextMax;
-        switch (d->item.iSubItem)
+        switch (shown[d->item.iSubItem])
         {
-        case 0: wcsncpy_s(o, cap, evt_level_name(l), _TRUNCATE); break;
-        case 1: evt_format_time(store->time[e], o, cap); break;
-        case 2: wcsncpy_s(o, cap, store_str(store, store->provider[e]), _TRUNCATE); break;
-        case 3: swprintf(o, cap, L"%u", store->id[e]); break;
-        case 4: wcsncpy_s(o, cap, store_str(store, store->task_name[e]), _TRUNCATE); break;
-        case 5: wcsncpy_s(o, cap, log_name(e), _TRUNCATE); break;
+        case COL_LEVEL: wcsncpy_s(o, cap, evt_level_name(l), _TRUNCATE); break;
+        case COL_TIME: evt_format_time(store->time[e], o, cap); break;
+        case COL_SOURCE: wcsncpy_s(o, cap, store_str(store, store->provider[e]), _TRUNCATE); break;
+        case COL_ID: swprintf(o, cap, L"%u", store->id[e]); break;
+        case COL_TASK: wcsncpy_s(o, cap, store_str(store, store->task_name[e]), _TRUNCATE); break;
+        case COL_LOG: wcsncpy_s(o, cap, log_name(e), _TRUNCATE); break;
+        case COL_USER: wcsncpy_s(o, cap, store_str(store, store->user[e]), _TRUNCATE); break;
+        case COL_COMPUTER: wcsncpy_s(o, cap, store_str(store, store->computer[e]), _TRUNCATE); break;
+        case COL_PID: swprintf(o, cap, L"%u", store->pid[e]); break;
+        case COL_RECORD: swprintf(o, cap, L"%llu", (unsigned long long)store->record[e]); break;
+        case COL_MESSAGE:
+        {
+            // the first line
+            const wchar_t *m = store_str(store, store->message[e]);
+            int n = 0; while (m[n] && m[n] != '\r' && m[n] != '\n' && n < cap - 1) n++;
+            wcsncpy_s(o, cap, m, n);
+            break;
+        }
         }
     }
     ReleaseSRWLockShared(&lock);
 }
 
-// The index changed (new events, or renumbered by a save): search again, keeping the selected event when it is still found.
-static void refresh_results(void)
+static void take_results(Result *r)
 {
-    int sel = selected_hit();
-    uint64_t rec = 0; uint16_t ch = 0;
+    InterlockedDecrement(&pending);
+    if (r->id != search_id) { xfree(r->hits); xfree(r->times); xfree(r->levels); xfree(r); return; }   // an older search
+    // keep the selected event when it is still found
+    uint64_t rec = 0; uint16_t ch = 0; bool had = false;
+    int sel = selected_hit(), top = ListView_GetTopIndex(hlist);
     AcquireSRWLockShared(&lock);
-    bool changed = store->gen != searched_gen;
-    if (sel >= 0 && sel < store->n) { rec = store->record[sel]; ch = store->channel[sel]; }
+    if (sel >= 0 && sel < store->n) { rec = store->record[sel]; ch = store->channel[sel]; had = true; }
     ReleaseSRWLockShared(&lock);
-    if (!changed) { show_status(); return; }
-    int top = ListView_GetTopIndex(hlist);
-    search();
-    if (sel >= 0)
+    xfree(all); xfree(all_t);
+    all = r->hits; all_t = xmalloc((size_t)(r->n ? r->n : 1) * sizeof(int64_t)); nall = r->n;
+    memcpy(all_t, r->times, (size_t)r->n * sizeof(int64_t));
+    timeline_set_data(r->times, r->levels, r->n, r->keep);
+    result_gen = r->gen; search_ms = r->ms; search_error[0] = 0;
+    bool keep = r->keep;
+    xfree(r);
+    apply_range();
+    ListView_SetItemState(hlist, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+    ListView_SetItemCountEx(hlist, nhits, keep ? LVSICF_NOSCROLL : 0);
+    if (had)
     {
-        AcquireSRWLockShared(&lock);
         int found = -1;
-        for (int i = 0; i < nhits && found < 0; i++) if (store->record[hits[i]] == rec && store->channel[hits[i]] == ch) found = i;
+        AcquireSRWLockShared(&lock);
+        for (int i = 0; i < nhits && found < 0; i++) if (hits[i] < store->n && store->record[hits[i]] == rec && store->channel[hits[i]] == ch) found = i;
         ReleaseSRWLockShared(&lock);
         if (found >= 0)
         {
             ListView_SetItemState(hlist, found, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
-            if (top > 0) ListView_EnsureVisible(hlist, found, FALSE);
+            if (!keep || top > 0) ListView_EnsureVisible(hlist, found, FALSE);
         }
     }
+    if (!keep && nhits) ListView_EnsureVisible(hlist, 0, FALSE);
+    InvalidateRect(hlist, NULL, TRUE);
     show_status();
+    show_detail();
+}
+
+// The index changed (new events, or renumbered by a save): search again.
+static void refresh_results(void)
+{
+    AcquireSRWLockShared(&lock);
+    bool changed = store->gen != result_gen;
+    ReleaseSRWLockShared(&lock);
+    if (changed && !pending) search_ex(true);
+    else show_status();
+}
+
+// The first event (in the list's order) logged in [lo, hi).
+static void select_time(int64_t lo, int64_t hi)
+{
+    for (int i = 0; i < nhits; i++)
+    {
+        int64_t t = 0;
+        AcquireSRWLockShared(&lock);
+        if (hits[i] < store->n) t = store->time[hits[i]];
+        ReleaseSRWLockShared(&lock);
+        if (t >= lo && t < hi) { select_row(i); SetFocus(hlist); return; }
+    }
+}
+
+// ------------------------------------------------------------------ the window
+
+static LRESULT CALLBACK search_proc(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data)
+{
+    (void)id; (void)data;
+    if (msg == WM_KEYDOWN)
+    {
+        int n = ListView_GetItemCount(hlist), r = selected_row();
+        switch (w)
+        {
+        case VK_DOWN: case VK_NEXT: if (n) { select_row(r < 0 ? 0 : r + 1 < n ? r + 1 : r); SetFocus(hlist); } return 0;
+        case VK_RETURN: commit_search(); if (n) { select_row(r < 0 ? 0 : r); SetFocus(hlist); } return 0;
+        }
+    }
+    if (msg == WM_CHAR && (w == '\r' || w == 27)) return 0;   // no beep
+    return DefSubclassProc(h, msg, w, l);
 }
 
 static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
+    if (msg == taskbar_created && taskbar_created) { tray_add(); return 0; }
     switch (msg)
     {
     case WM_CREATE:
         hwnd = h;
         dpi = (int)GetDpiForWindow(h);
         create_children();
+        SetWindowSubclass(hsearch, search_proc, 0, 0);
         build_menu();
+        apply_theme();
         { HANDLE t = CreateThread(NULL, 0, channels_thread, NULL, 0, NULL); if (t) CloseHandle(t); }
         SetTimer(h, TIMER_POLL, 700, NULL);
         return 0;
+    case WM_UAHDRAWMENU: case WM_UAHDRAWMENUITEM:
+        if (draw_menu_bar(msg, lp)) return 0;
+        break;
+    case WM_NCPAINT: case WM_NCACTIVATE: { LRESULT r = DefWindowProcW(h, msg, wp, lp); paint_menu_line(); return r; }
+    case WM_INITMENUPOPUP: update_menu((HMENU)wp); return 0;
     case WM_SIZE: layout(); return 0;
-    case WM_GETMINMAXINFO: ((MINMAXINFO *)lp)->ptMinTrackSize.x = D(760); ((MINMAXINFO *)lp)->ptMinTrackSize.y = D(480); return 0;
+    case WM_GETMINMAXINFO: ((MINMAXINFO *)lp)->ptMinTrackSize.x = D(800); ((MINMAXINFO *)lp)->ptMinTrackSize.y = D(500); return 0;
     case WM_DPICHANGED:
     {
+        read_widths();
         dpi = HIWORD(wp);
         RECT *r = (RECT *)lp;
         make_font();
+        ImageList_Destroy(ListView_SetImageList(hlist, level_icons(), LVSIL_SMALL));
         SetWindowPos(h, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        build_columns();
+        layout();
         return 0;
     }
+    case WM_ERASEBKGND: { RECT rc; GetClientRect(h, &rc); FillRect((HDC)wp, &rc, bg_brush); return 1; }
+    case WM_PAINT:
+    {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
+        FillRect(dc, &status_rect, bg_brush);
+        RECT l = { status_rect.left, status_rect.top, status_rect.right, status_rect.top + 1 };
+        HBRUSH lb = CreateSolidBrush(line_color); FillRect(dc, &l, lb); DeleteObject(lb);
+        HGDIOBJ of = SelectObject(dc, font);
+        SetBkMode(dc, TRANSPARENT); SetTextColor(dc, dim);
+        RECT t = status_rect; t.left += D(8); t.right -= D(8);
+        DrawTextW(dc, status_text, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        SelectObject(dc, of);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX: SetTextColor((HDC)wp, fg); SetBkColor((HDC)wp, edit_bg); return (LRESULT)edit_brush;
+    case WM_CTLCOLORSTATIC:   // the event pane (read-only)
+        SetTextColor((HDC)wp, fg); SetBkColor((HDC)wp, edit_bg); return (LRESULT)edit_brush;
+    case WM_MEASUREITEM: if (wp == IDC_ACTIONS) { ((MEASUREITEMSTRUCT *)lp)->itemHeight = D(22); return TRUE; } break;
+    case WM_DRAWITEM:
+        if (wp == IDC_ACTIONS)
+        {
+            DRAWITEMSTRUCT *d = (DRAWITEMSTRUCT *)lp;
+            if (d->itemID != (UINT)-1) { DRAWITEMSTRUCT c = *d; c.itemID = (UINT)SendMessageW(hactions, LB_GETITEMDATA, d->itemID, 0); draw_action(&c); }
+            return TRUE;
+        }
+        break;
+    case WM_SETTINGCHANGE:
+        if (lp && !wcscmp((const wchar_t *)lp, L"ImmersiveColorSet") && S.theme == 0) apply_theme();
+        return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT && (HWND)wp == h)
+        {
+            POINT p; GetCursorPos(&p); ScreenToClient(h, &p);
+            int s = dragging != SPLIT_NONE ? dragging : split_at(p);
+            if (s != SPLIT_NONE) { SetCursor(LoadCursorW(NULL, s == SPLIT_LEFT || s == SPLIT_RIGHT ? IDC_SIZEWE : IDC_SIZENS)); return TRUE; }
+        }
+        break;
+    case WM_LBUTTONDOWN:
+    {
+        POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        dragging = split_at(p);
+        if (dragging != SPLIT_NONE) SetCapture(h);
+        return 0;
+    }
+    case WM_MOUSEMOVE:
+        if (dragging != SPLIT_NONE) { POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) }; drag_to(p); }
+        return 0;
+    case WM_LBUTTONUP:
+        if (dragging != SPLIT_NONE) { dragging = SPLIT_NONE; ReleaseCapture(); save_settings(); }
+        return 0;
+    case WM_CAPTURECHANGED: dragging = SPLIT_NONE; return 0;
     case WM_TIMER:
-        // while indexing: new events show up as they come
         if (wp == TIMER_POLL) refresh_results();
+        if (wp == TIMER_COMMIT) commit_search();
+        return 0;
+    case WM_HOTKEY: if (wp == HOTKEY_ID) show_window(); return 0;
+    case WM_APP_TRAY:
+        if (lp == WM_LBUTTONUP || lp == WM_LBUTTONDBLCLK) show_window();
+        else if (lp == WM_RBUTTONUP)
+        {
+            HMENU m = CreatePopupMenu();
+            item(m, CMD_SHOW, L"&Show QuickEventSearch", false);
+            item(m, CMD_REFRESH, L"&Update the index", false);
+            AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+            item(m, CMD_EXIT, L"E&xit", false);
+            SetMenuDefaultItem(m, CMD_SHOW, FALSE);
+            POINT p; GetCursorPos(&p);
+            SetForegroundWindow(h);
+            int id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, h, NULL);
+            DestroyMenu(m);
+            if (id) command(id);
+        }
         return 0;
     case WM_APP_CHANNELS:
         channels = (Channel *)lp; nchannels = (int)wp;
         if (channels) fill_tree();
         return 0;
     case WM_APP_INDEX: refresh_results(); return 0;
-    case WM_APP_SHOW:
-        ShowWindow(h, IsIconic(h) ? SW_RESTORE : SW_SHOW);
-        SetForegroundWindow(h);
-        return 0;
+    case WM_APP_RESULTS: take_results((Result *)lp); return 0;
+    case WM_APP_SHOW: show_window(); return 0;
     case WM_APP_QUIT: DestroyWindow(h); return 0;
     case WM_COMMAND:
-        if (LOWORD(wp) == IDC_SEARCH && HIWORD(wp) == EN_CHANGE) { search(); show_status(); show_detail(); return 0; }
-        if (LOWORD(wp) == IDC_ACTIONS && HIWORD(wp) == LBN_DBLCLK)
+    {
+        int id = LOWORD(wp), code = HIWORD(wp);
+        if (id == IDC_SEARCH && code == EN_CHANGE)
         {
-            int i = (int)SendMessageW(hactions, LB_GETCURSEL, 0, 0);
-            if (i >= 0 && i < (int)(sizeof(Actions) / sizeof(Actions[0])) && Actions[i].cmd) command(Actions[i].cmd);
+            search();
+            if (!navigating) SetTimer(h, TIMER_COMMIT, 1500, NULL);
             return 0;
         }
-        if (LOWORD(wp) >= CMD_EXIT) command(LOWORD(wp));
+        if (id == IDC_FILTER && code == CBN_SELCHANGE)
+        {
+            int k = (int)SendMessageW(hfilter, CB_GETCURSEL, 0, 0);
+            if (k >= 0 && k < S.nfilters) { S.filter = k; save_settings(); build_menu(); search(); }
+            return 0;
+        }
+        if (id == IDC_WHEN && code == CBN_SELCHANGE)
+        {
+            int k = (int)SendMessageW(hwhen, CB_GETCURSEL, 0, 0);
+            if (k >= 0 && k < 6) command(CMD_WHEN + k);
+            return 0;
+        }
+        if (id == IDC_ACTIONS && code == LBN_SELCHANGE)
+        {
+            int i = (int)SendMessageW(hactions, LB_GETCURSEL, 0, 0);
+            int a = i >= 0 ? (int)SendMessageW(hactions, LB_GETITEMDATA, (WPARAM)i, 0) : -1;
+            SendMessageW(hactions, LB_SETCURSEL, (WPARAM)-1, 0);
+            if (a >= 0 && a < NACTIONS && Actions[a].cmd) command(Actions[a].cmd);
+            return 0;
+        }
+        if (id == IDCANCEL)   // Esc
+        {
+            if (GetWindowTextLengthW(hsearch)) { set_search(L""); SetFocus(hsearch); }
+            else if (S.close_to_tray) hide_window();
+            return 0;
+        }
+        if (id >= CMD_EXIT && id <= CMD_LAST && (lp == 0)) command(id);
         return 0;
+    }
     case WM_NOTIFY:
     {
         NMHDR *n = (NMHDR *)lp;
-        if (n->idFrom == IDC_TREE && n->code == TVN_SELCHANGEDW)
+        if (n->idFrom == IDC_TREE && n->code == TVN_SELCHANGEDW) { set_scope(((NMTREEVIEWW *)lp)->itemNew.hItem); search(); return 0; }
+        if (n->idFrom == IDC_TREE && n->code == NM_CUSTOMDRAW && dark)
         {
-            set_scope(((NMTREEVIEWW *)lp)->itemNew.hItem);
-            search(); show_status(); show_detail();
-            return 0;
+            NMTVCUSTOMDRAW *cd = (NMTVCUSTOMDRAW *)lp;
+            if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+            if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT && !(cd->nmcd.uItemState & CDIS_SELECTED)) { cd->clrText = fg; cd->clrTextBk = edit_bg; }
+            return CDRF_DODEFAULT;
         }
-        if (n->idFrom == IDC_LIST && n->code == LVN_GETDISPINFOW) { list_text((NMLVDISPINFOW *)lp); return 0; }
-        if (n->idFrom == IDC_LIST && n->code == LVN_ITEMCHANGED)
+        if (n->idFrom == IDC_LIST)
         {
-            NMLISTVIEW *v = (NMLISTVIEW *)lp;
-            if ((v->uNewState ^ v->uOldState) & LVIS_SELECTED) show_detail();
-            return 0;
+            switch (n->code)
+            {
+            case LVN_GETDISPINFOW: list_text((NMLVDISPINFOW *)lp); return 0;
+            case LVN_ITEMCHANGED: { NMLISTVIEW *v = (NMLISTVIEW *)lp; if ((v->uNewState ^ v->uOldState) & LVIS_SELECTED) show_detail(); return 0; }
+            case LVN_COLUMNCLICK: { int k = ((NMLISTVIEW *)lp)->iSubItem; if (k >= 0 && k < nshown) { set_sort(shown[k], -1); build_menu(); } return 0; }
+            case LVN_KEYDOWN:
+                if (((NMLVKEYDOWN *)lp)->wVKey == 'C' && GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_SHIFT) >= 0) copy_selected(false);
+                return 0;
+            case NM_RETURN: case NM_DBLCLK: properties(); return 0;
+            case NM_RCLICK: { POINT p; GetCursorPos(&p); list_menu(p); return 0; }
+            case NM_CUSTOMDRAW:
+            {
+                NMLVCUSTOMDRAW *cd = (NMLVCUSTOMDRAW *)lp;
+                if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+                if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) { cd->clrText = fg; return CDRF_DODEFAULT; }
+                return CDRF_DODEFAULT;
+            }
+            }
         }
-        if (n->idFrom == IDC_LIST && n->code == LVN_KEYDOWN && ((NMLVKEYDOWN *)lp)->wVKey == 'C' && GetKeyState(VK_CONTROL) < 0)
+        if (n->idFrom == IDC_TIMELINE)
         {
-            copy_selected(false);
-            return 0;
+            TimelineNotify *t = (TimelineNotify *)lp;
+            switch (n->code)
+            {
+            case TLN_CLICK: select_time(t->lo, t->hi); return 0;
+            case TLN_RANGE:
+                range_lo = t->lo; range_hi = t->hi;
+                apply_range();
+                ListView_SetItemState(hlist, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+                ListView_SetItemCountEx(hlist, nhits, 0);
+                if (nhits) ListView_EnsureVisible(hlist, 0, FALSE);
+                InvalidateRect(hlist, NULL, TRUE); show_status(); show_detail();
+                return 0;
+            case TLN_MENU: timeline_menu(t->pt); return 0;
+            }
         }
-        if (n->idFrom == IDC_TABS && n->code == TCN_SELCHANGE) { show_detail(); return 0; }
         break;
     }
-    case WM_DESTROY: PostQuitMessage(0); return 0;
+    case WM_CLOSE: if (S.close_to_tray) hide_window(); else DestroyWindow(h); return 0;   // Exit is also in the tray menu
+    case WM_DESTROY:
+    {
+        read_widths();
+        WINDOWPLACEMENT wpl = { sizeof(wpl) };
+        GetWindowPlacement(h, &wpl);
+        RECT r = wpl.rcNormalPosition;
+        S.win_x = r.left; S.win_y = r.top; S.win_w = r.right - r.left; S.win_h = r.bottom - r.top;
+        S.maximized = wpl.showCmd == SW_SHOWMAXIMIZED;
+        save_settings();
+        Shell_NotifyIconW(NIM_DELETE, &tray);
+        UnregisterHotKey(h, HOTKEY_ID);
+        PostQuitMessage(0);
+        return 0;
+    }
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
@@ -740,8 +1575,8 @@ static void say(const char *s)
     WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, (DWORD)strlen(s), &w, NULL);
 }
 
-// --self-test (setup runs it after installing): indexes the last day of the System log, searches it, saves the index
-// and loads it back. Exit code 0 when it works; the problem is written to the standard output otherwise.
+// --self-test (setup runs it after installing): indexes the last week of the System log, searches it, saves the
+// index and loads it back. Exit code 0 when it works; the problem is written to the standard output otherwise.
 static int self_test(void)
 {
     const char *problem = NULL;
@@ -760,7 +1595,7 @@ static int self_test(void)
         wchar_t q[64]; swprintf(q, 64, L"id:%u log:system", s->id[0]);
         SearchOptions o = { 0 };
         Query *qq = query_parse(q, o, err, 400);
-        int *h = qq ? query_run(qq, s, NULL, &n) : NULL;
+        int *h = qq ? query_run(qq, s, NULL, 0, INT64_MAX, &n) : NULL;
         if (n < 1) problem = "searching the index did not find an event it holds";
         xfree(h); query_free(qq);
     }
@@ -786,7 +1621,6 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show)
     (void)prev;
     inst = hi;
     if (cmd && wcsstr(cmd, L"--self-test")) return self_test();
-    bool hidden = cmd && wcsstr(cmd, L"-hidden");
     // one instance: a second start shows the running one
     instance_mutex = CreateMutexW(NULL, TRUE, L"Local\\QuickEventSearch.Instance");
     if (GetLastError() == ERROR_ALREADY_EXISTS)
@@ -797,6 +1631,10 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show)
     }
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_LISTVIEW_CLASSES | ICC_TREEVIEW_CLASSES | ICC_TAB_CLASSES | ICC_BAR_CLASSES | ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&icc);
+    settings_load(&S);
+    hist = history_load(&nhist);
+    retention_days = S.retention_days;
+    bool hidden = (cmd && wcsstr(cmd, L"-hidden")) || S.start_hidden;
 
     // the saved index: searchable at once
     swprintf(index_path, MAX_PATH, L"%ls\\index.qes", data_dir());
@@ -804,30 +1642,46 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show)
     store = GetFileAttributesW(index_path) != INVALID_FILE_ATTRIBUTES ? store_load(index_path, err, 400) : NULL;
     if (!store) store = store_new();
 
+    InitializeCriticalSection(&req_cs);
+    search_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    { HANDLE t = CreateThread(NULL, 0, searcher, NULL, 0, NULL); if (t) CloseHandle(t); }
+
+    timeline_register(hi);
     WNDCLASSEXW tc = { sizeof(tc) };
-    tc.lpfnWndProc = timeline_proc; tc.hInstance = hi; tc.lpszClassName = TIMELINE_CLASS; tc.hCursor = LoadCursorW(NULL, IDC_HAND);
+    tc.lpfnWndProc = tabs_proc; tc.hInstance = hi; tc.lpszClassName = TABS_CLASS; tc.hCursor = LoadCursorW(NULL, IDC_HAND);
     RegisterClassExW(&tc);
     WNDCLASSEXW wc = { sizeof(wc) };
     wc.lpfnWndProc = wnd_proc; wc.hInstance = hi; wc.lpszClassName = CLASS_NAME;
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-    wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
     wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(IDI_APP));
     wc.hIconSm = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
     RegisterClassExW(&wc);
-    int sdpi = (int)GetDpiForSystem(), ww = MulDiv(1280, sdpi, 96), wh = MulDiv(800, sdpi, 96);
+    taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     RECT wa; SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    int sdpi = (int)GetDpiForSystem(), ww = S.win_w > 200 ? S.win_w : MulDiv(1280, sdpi, 96), wh = S.win_h > 200 ? S.win_h : MulDiv(800, sdpi, 96);
     if (ww > wa.right - wa.left) ww = wa.right - wa.left;
     if (wh > wa.bottom - wa.top) wh = wa.bottom - wa.top;
-    CreateWindowExW(0, CLASS_NAME, L"QuickEventSearch", WS_OVERLAPPEDWINDOW, wa.left + (wa.right - wa.left - ww) / 2,
-                    wa.top + (wa.bottom - wa.top - wh) / 2, ww, wh, NULL, NULL, hi, NULL);
+    int x = wa.left + (wa.right - wa.left - ww) / 2, y = wa.top + (wa.bottom - wa.top - wh) / 2;
+    if (S.win_x != -1 || S.win_y != -1)
+    {
+        RECT want = { S.win_x, S.win_y, S.win_x + ww, S.win_y + wh };
+        if (MonitorFromRect(&want, MONITOR_DEFAULTTONULL)) { x = S.win_x; y = S.win_y; }   // still on a screen
+    }
+    CreateWindowExW(0, CLASS_NAME, L"QuickEventSearch", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y, ww, wh, NULL, NULL, hi, NULL);
     if (!hwnd) return 1;
+    tray_add();
+    register_hotkey();
     search(); show_status();
     wake_indexer = CreateEventW(NULL, FALSE, FALSE, NULL);
     HANDLE idx = CreateThread(NULL, 0, indexer, NULL, 0, NULL);
     HACCEL accel = make_accelerators();
     HANDLE exit_event = CreateEventW(NULL, FALSE, FALSE, EXIT_EVENT);
     if (exit_event) { HANDLE t = CreateThread(NULL, 0, exit_watch, exit_event, 0, NULL); if (t) CloseHandle(t); }
-    if (!hidden) ShowWindow(hwnd, show == SW_SHOWMINNOACTIVE ? SW_SHOWNORMAL : show);
+    if (!hidden)
+    {
+        ShowWindow(hwnd, S.maximized ? SW_SHOWMAXIMIZED : show == SW_SHOWMINNOACTIVE ? SW_SHOWNORMAL : show);
+        SetFocus(hsearch);
+    }
     MSG m;
     while (GetMessageW(&m, NULL, 0, 0) > 0)
     {

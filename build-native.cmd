@@ -35,6 +35,7 @@ rem /MT: the C runtime is linked in, so the program needs nothing installed.  /u
 set "CFLAGS=/nologo /O2 /W3 /utf-8 /MT /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /Foobj\"
 set "LIBS=kernel32.lib user32.lib advapi32.lib shell32.lib ole32.lib wevtapi.lib"
 set "CORE=src\util.c src\evt.c src\regex.c src\ranges.c src\store.c src\collect.c src\query.c"
+set "APP=src\json.c src\settings.c src\dialogs.c src\timeline.c src\app.c"
 set "SETUPLIBS=kernel32.lib user32.lib advapi32.lib shell32.lib ole32.lib gdi32.lib comctl32.lib version.lib wevtapi.lib"
 set "GUIDE="
 if exist docs\QuickEventSearch-User-Guide.pdf set "GUIDE=/dGUIDE"
@@ -43,8 +44,8 @@ echo Building bin\qes.exe ...
 cl %CFLAGS% %CORE% src\cli.c /Fe:bin\qes.exe /link %LIBS% || (echo Build failed. & exit /b 1)
 echo Building bin\QuickEventSearch.exe ...
 rc /nologo /fo obj\app.res src\app.rc || (echo Build failed. & exit /b 1)
-cl %CFLAGS% %CORE% src\app.c obj\app.res /Fe:bin\QuickEventSearch.exe /link /SUBSYSTEM:WINDOWS %LIBS% ^
-   gdi32.lib comctl32.lib uxtheme.lib || (echo Build failed. & exit /b 1)
+cl %CFLAGS% %CORE% %APP% obj\app.res /Fe:bin\QuickEventSearch.exe /link /SUBSYSTEM:WINDOWS %LIBS% ^
+   gdi32.lib comctl32.lib uxtheme.lib dwmapi.lib comdlg32.lib || (echo Build failed. & exit /b 1)
 echo Building bin\QuickEventSearch-Uninstall.exe ...
 rc /nologo /dUNINSTALLER /fo obj\uninstall.res setup\setup.rc || (echo Build failed. & exit /b 1)
 cl %CFLAGS% /DUNINSTALLER setup\setup.c setup\engine.c obj\uninstall.res /Fe:bin\QuickEventSearch-Uninstall.exe /link /SUBSYSTEM:WINDOWS %SETUPLIBS% || (echo Build failed. & exit /b 1)

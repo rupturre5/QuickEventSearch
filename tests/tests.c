@@ -43,7 +43,7 @@ static int count(Store *s, const wchar_t *text)
     Query *q = query_parse(text, o, err, 300);
     if (!q) return -1;
     int n = 0;
-    int *h = query_run(q, s, NULL, &n);
+    int *h = query_run(q, s, NULL, 0, INT64_MAX, &n);
     xfree(h); query_free(q);
     return n;
 }
@@ -122,12 +122,44 @@ int main(void)
     {
         wchar_t err[200]; SearchOptions o = { 0 };
         Query *q = query_parse(L"", o, err, 200);
-        int n = 0; int *h = query_run(q, s, NULL, &n);
+        int n = 0; int *h = query_run(q, s, NULL, 0, INT64_MAX, &n);
         check(n == 7 && s->time[h[0]] >= s->time[h[1]] && s->time[h[5]] >= s->time[h[6]], "newest first");
         uint8_t only[8] = { 0 };
         only[store_find_channel(s, L"Application")] = 1;
-        xfree(h); h = query_run(q, s, only, &n);
+        xfree(h); h = query_run(q, s, only, 0, INT64_MAX, &n);
         check(n == 3, "searched in one log");
+        xfree(h); query_free(q);
+    }
+
+    printf("-- filters, macros, time, order\n");
+    {
+        wchar_t err[300]; SearchOptions o = { 0 };
+        Macro m[] = { { L"crash", L"source:\"application error\" id:1000", { 0 } }, { L"loop", L"loop:", { 0 } }, { L"bad", L"id:", { 0 } } };
+        int n = 0; int *h;
+        Query *q = query_build(L"crash:", o, NULL, o, m, 3, err, 300);
+        h = q ? query_run(q, s, NULL, 0, INT64_MAX, &n) : NULL; check(q && n == 1, "a macro inserts its search"); xfree(h); query_free(q);
+        q = query_build(L"crash:notepad", o, NULL, o, m, 3, err, 300);
+        h = q ? query_run(q, s, NULL, 0, INT64_MAX, &n) : NULL; check(q && n == 1, "macro:value adds the value"); xfree(h); query_free(q);
+        q = query_build(L"crash:spooler", o, NULL, o, m, 3, err, 300);
+        h = q ? query_run(q, s, NULL, 0, INT64_MAX, &n) : NULL; check(q && n == 0, "macro:value: both must match"); xfree(h); query_free(q);
+        q = query_build(L"loop:", o, NULL, o, m, 3, err, 300);
+        check(q == NULL, "a macro that uses itself is an error, not a hang"); query_free(q);
+        q = query_build(L"service", o, L"log:system", o, m, 3, err, 300);
+        h = q ? query_run(q, s, NULL, 0, INT64_MAX, &n) : NULL; check(q && n == 2, "the filter is ANDed with the search"); xfree(h); query_free(q);
+        q = query_build(L"", o, L"id:", o, m, 3, err, 300);
+        check(q == NULL && wcsstr(err, L"filter"), "a bad filter says so"); query_free(q);
+        q = query_parse(L"", o, err, 300);
+        h = query_run(q, s, NULL, ft(2026, 12, 3, 0), ft(2026, 12, 4, 0), &n);
+        check(n == 2, "a time range: [lo, hi)"); xfree(h);
+        h = query_run(q, s, NULL, 0, INT64_MAX, &n);
+        results_sort(h, n, s, COL_ID, false);
+        check(s->id[h[0]] == 41 && s->id[h[n - 1]] == 16384, "sorted by event ID");
+        results_sort(h, n, s, COL_LEVEL, false);
+        check(s->level[h[0]] == 1, "sorted by level: Critical first");
+        results_sort(h, n, s, COL_TIME, false);
+        check(s->time[h[0]] <= s->time[h[1]], "sorted by time, oldest first");
+        results_sort(h, n, s, COL_SOURCE, true);
+        check(CompareStringOrdinal(store_str(s, s->provider[h[0]]), -1, store_str(s, s->provider[h[1]]), -1, TRUE) >= CSTR_EQUAL, "sorted by source, descending");
         xfree(h); query_free(q);
     }
 
@@ -152,9 +184,11 @@ int main(void)
     swprintf(path, MAX_PATH, L"%lsqes-test-%lu.qes", tmp, GetCurrentProcessId());
     store_free(s);
     s = sample();
+    s->ch[store_channel(s, L"Saved: old.evtx")].saved = 1;
     check(store_save(s, path, err, 400) == 0, "saved");
     Store *t = store_load(path, err, 400);
     check(t && t->n == 7 && t->nch == s->nch && t->ch[store_find_channel(t, L"Security")].last_record == 10, "loaded back: events and logs");
+    check(t && t->ch[store_find_channel(t, L"Saved: old.evtx")].saved, "a saved log stays marked as one");
     if (t)
     {
         expect(t, L"service", 4);

@@ -6,7 +6,7 @@
 #include <string.h>
 #include <wchar.h>
 
-#define MAGIC "QESI0001"
+#define MAGIC "QESI0002"
 
 // ------------------------------------------------------------------ strings
 
@@ -151,7 +151,7 @@ void store_remove_channel(Store *s, int ch, uint64_t below_record)
 void store_prune_before(Store *s, int64_t filetime)
 {
     int before = s->ndead;
-    for (int i = 0; i < s->n; i++) if (s->time[i] < filetime) kill(s, i);
+    for (int i = 0; i < s->n; i++) if (s->time[i] < filetime && !s->ch[s->channel[i]].saved) kill(s, i);
     if (s->ndead != before) InterlockedIncrement64(&s->gen);
 }
 
@@ -210,7 +210,7 @@ static void put(Out *o, const void *p, size_t n)
 
 int store_save(Store *s, const wchar_t *path, wchar_t *err, int errcap)
 {
-    store_compact(s);
+    if (s->ndead) store_compact(s);   // only then: it renumbers the events and texts the window holds
     wchar_t tmp[MAX_PATH + 8];
     swprintf(tmp, MAX_PATH + 8, L"%ls.tmp", path);
     Out o = { CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL), true };
@@ -221,7 +221,7 @@ int store_save(Store *s, const wchar_t *path, wchar_t *err, int errcap)
     put(&o, &s->text_len, sizeof(int64_t));
     put(&o, s->str_len, (size_t)s->nstr * sizeof(int32_t));
     put(&o, s->text, (size_t)s->text_len * sizeof(wchar_t));
-    for (int c = 0; c < s->nch; c++) { put(&o, &s->ch[c].name, 4); put(&o, &s->ch[c].last_record, 8); }
+    for (int c = 0; c < s->nch; c++) { put(&o, &s->ch[c].name, 4); put(&o, &s->ch[c].last_record, 8); put(&o, &s->ch[c].saved, 1); }
 #define PUT(c) put(&o, s->c, (size_t)s->n * sizeof(*s->c));
     COLUMNS(PUT)
 #undef PUT
@@ -284,11 +284,11 @@ Store *store_load(const wchar_t *path, wchar_t *err, int errcap)
     rehash(s, cap);
     for (int c = 0; c < counts[1]; c++)
     {
-        uint32_t name; uint64_t last;
-        get(&in, &name, 4); get(&in, &last, 8);
+        uint32_t name; uint64_t last; uint8_t saved;
+        get(&in, &name, 4); get(&in, &last, 8); get(&in, &saved, 1);
         if (!in.ok || name >= (uint32_t)s->nstr) goto bad;
         int k = store_channel(s, store_str(s, name));
-        s->ch[k].last_record = last;
+        s->ch[k].last_record = last; s->ch[k].saved = saved ? 1 : 0;
     }
     grow(s, counts[2]);
     s->n = counts[2];
