@@ -1,6 +1,10 @@
 // The timeline: the events found, by time and level. Its own window class; one timeline in the app.
 //   charts       stacked bars, lines, stacked area (by level, over time), or a heat map (day of the week by hour)
-//   mouse wheel  zooms around the pointer; Shift+wheel or the middle button pans; double-click shows everything
+//   mouse wheel  zooms around the pointer; Shift+wheel or the middle button pans
+//   double-click marks where a time range starts; the next click marks its end: the new range (TLN_RANGE); Esc cancels
+//   scroll bar   under the axis: the part of the whole span in view; drag its thumb to pan, click the track to page;
+//                the keys Left / Right pan, Page Up / Down page, Home / End go to the start / end; a double-click on
+//                it shows everything
 //   drag         selects a time range: the list then shows only the events of that range (TLN_RANGE); Esc clears it
 //   click        a bar: the parent selects the first event of that time (TLN_CLICK)
 //   right-click  the parent's menu (TLN_MENU)
@@ -23,6 +27,8 @@ static struct {
     bool dragging, panning; int drag_x, drag_x2; int64_t pan_vlo, pan_vhi;
     int hover;                                  // the bin under the pointer, -1
     int heat[7][24], heat_top;
+    bool picking; int64_t pick_t; int pick_x2;                // a range by clicks: its start marked, the pointer
+    bool sb_drag, sb_hot; int sb_x; int64_t sb_vlo, sb_vhi;   // the scroll bar: its thumb dragged, under the pointer
 } T = { .hover = -1 };
 
 #define SEC 10000000LL
@@ -44,10 +50,12 @@ static int64_t local_bias(int64_t ft)
 static const COLORREF LevelColors[3] = { RGB(0xe0, 0x3b, 0x3b), RGB(0xf2, 0xa9, 0x1d), RGB(0x2f, 0x86, 0xe6) };
 static int level_series(uint8_t l) { return l == 1 || l == 2 ? 0 : l == 3 ? 1 : 2; }
 
+static bool has_bar(void) { return T.n && T.st.chart != 3; }
+
 static RECT plot_rect(void)
 {
     RECT rc; GetClientRect(T.h, &rc);
-    RECT p = { D(8), D(18), rc.right - D(8), rc.bottom - D(18) };
+    RECT p = { D(8), D(18), rc.right - D(8), rc.bottom - D(18) - (has_bar() ? D(12) : 0) };
     if (p.bottom < p.top + 4) p.bottom = p.top + 4;
     if (p.right < p.left + 4) p.right = p.left + 4;
     return p;
@@ -63,6 +71,30 @@ static int64_t t_of(int x, const RECT *p)
 {
     double f = (double)(x - p->left) / (double)(p->right - p->left > 0 ? p->right - p->left : 1);
     return T.vlo + (int64_t)(f * (double)(T.vhi - T.vlo));
+}
+
+// The whole span the view can move in (as set_view allows).
+static void full_span(int64_t *a, int64_t *b)
+{
+    int64_t pad = (T.dhi - T.dlo) / 50 + 60 * SEC;
+    *a = T.dlo - pad; *b = T.dhi + pad;
+}
+
+// The scroll bar's track and thumb.
+static void bar_rects(RECT *track, RECT *thumb)
+{
+    RECT rc; GetClientRect(T.h, &rc);
+    RECT p = plot_rect();
+    *track = (RECT){ p.left, rc.bottom - D(11), p.right, rc.bottom - D(3) };
+    int64_t a, b; full_span(&a, &b);
+    int w = track->right - track->left;
+    double span = (double)(b - a > 0 ? b - a : 1);
+    int l = track->left + (int)((double)(T.vlo - a) / span * w), r = track->left + (int)((double)(T.vhi - a) / span * w);
+    if (r - l < D(24)) { int m = (l + r) / 2; l = m - D(12); r = m + D(12); }
+    if (l < track->left) { r += track->left - l; l = track->left; }
+    if (r > track->right) { l -= r - track->right; r = track->right; }
+    if (l < track->left) l = track->left;
+    *thumb = (RECT){ l, track->top, r, track->bottom };
 }
 
 static void compute(void)
@@ -262,6 +294,17 @@ static void paint(HDC dc, RECT rc)
         if (b > a) fill(dc, a, p.top - D(14), b, p.bottom, mix(T.st.bg, T.st.accent, 0.22));
     }
     draw_series(dc, &p);
+    if (T.picking)
+    {
+        // the start marked by the double-click, and the range up to the pointer
+        int a = x_of(T.pick_t, &p), b = T.pick_x2;
+        if (b < p.left) b = p.left;
+        if (b > p.right) b = p.right;
+        int l = a < b ? a : b, r = a < b ? b : a;
+        if (r > l) fill(dc, l, p.top, r, p.bottom, mix(T.st.bg, T.st.accent, 0.22));   // below the top line's text
+        if (a >= p.left && a <= p.right) fill(dc, a - D(1), p.top, a + D(1), p.bottom, T.st.accent);
+        fill(dc, b, p.top, b + 1, p.bottom, T.st.accent);
+    }
     if (T.dragging)
     {
         int a = T.drag_x < T.drag_x2 ? T.drag_x : T.drag_x2, b = T.drag_x < T.drag_x2 ? T.drag_x2 : T.drag_x;
@@ -270,10 +313,31 @@ static void paint(HDC dc, RECT rc)
         FrameRect(dc, &sel, br); DeleteObject(br);
     }
     draw_axis(dc, &p);
+    {
+        // the scroll bar: the track, the thumb (the accent when under the pointer or dragged)
+        RECT tr, th; bar_rects(&tr, &th);
+        HGDIOBJ op = SelectObject(dc, GetStockObject(NULL_PEN));
+        HBRUSH tb = CreateSolidBrush(mix(T.st.bg, T.st.dim, 0.14)), hb = CreateSolidBrush(T.sb_drag || T.sb_hot ? T.st.accent : mix(T.st.bg, T.st.dim, 0.55));
+        HGDIOBJ ob = SelectObject(dc, tb);
+        RoundRect(dc, tr.left, tr.top, tr.right + 1, tr.bottom + 1, D(8), D(8));
+        SelectObject(dc, hb);
+        RoundRect(dc, th.left, th.top, th.right + 1, th.bottom + 1, D(8), D(8));
+        SelectObject(dc, ob); SelectObject(dc, op);
+        DeleteObject(tb); DeleteObject(hb);
+    }
     // the top line: the scale, and the bin under the pointer
     wchar_t info[200];
     SetTextColor(dc, T.st.dim);
-    if (T.hover >= 0 && T.hover < T.nb)
+    if (T.picking)
+    {
+        wchar_t a[32], b[32];
+        int64_t t2 = t_of(T.pick_x2, &p);
+        int64_t lo = T.pick_t < t2 ? T.pick_t : t2, hi = T.pick_t < t2 ? t2 : T.pick_t;
+        evt_format_time(lo, a, 32); evt_format_time(hi, b, 32);
+        swprintf(info, 200, L"%ls – %ls:  click where the range ends (Esc cancels)", a, b);
+        SetTextColor(dc, T.st.accent);
+    }
+    else if (T.hover >= 0 && T.hover < T.nb)
     {
         wchar_t a[32], b[32];
         int64_t bt = T.first + T.hover * T.bin;
@@ -326,6 +390,22 @@ static void set_view(int64_t lo, int64_t hi)
     T.vlo = lo; T.vhi = hi;
     compute();
     InvalidateRect(T.h, NULL, FALSE);
+}
+
+static bool in_bar(POINT pt)
+{
+    if (!has_bar()) return false;
+    RECT tr, th; bar_rects(&tr, &th);
+    InflateRect(&tr, 0, D(3));
+    return PtInRect(&tr, pt) != 0;
+}
+
+// Moves the view by d (100 ns), and tells the parent.
+static void pan_by(int64_t d)
+{
+    set_view(T.vlo + d, T.vhi + d);
+    POINT pt = { 0, 0 };
+    notify(TLN_VIEW, T.vlo, T.vhi, pt);
 }
 
 static int bin_at(int x)
@@ -381,6 +461,34 @@ static LRESULT CALLBACK timeline_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN:
         SetFocus(h);
         if (!T.n || T.st.chart == 3) return 0;
+        {
+            POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            if (in_bar(pt))
+            {
+                RECT tr, th; bar_rects(&tr, &th);
+                if (pt.x >= th.left && pt.x < th.right)
+                {
+                    T.sb_drag = true; T.sb_x = pt.x; T.sb_vlo = T.vlo; T.sb_vhi = T.vhi;
+                    SetCapture(h); InvalidateRect(h, NULL, FALSE);
+                }
+                else pan_by((int64_t)((double)(T.vhi - T.vlo) * 0.9) * (pt.x < th.left ? -1 : 1));   // a page
+                return 0;
+            }
+        }
+        if (T.picking)
+        {
+            // the end of a range started by a double-click
+            RECT p = plot_rect();
+            int x = GET_X_LPARAM(lp);
+            if (x < p.left) x = p.left;
+            if (x > p.right) x = p.right;
+            int64_t t2 = t_of(x, &p), lo = T.pick_t < t2 ? T.pick_t : t2, hi = T.pick_t < t2 ? t2 : T.pick_t;
+            T.picking = false;
+            POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            if (hi - lo >= SEC) { T.slo = lo; T.shi = hi; notify(TLN_RANGE, lo, hi, pt); }
+            InvalidateRect(h, NULL, FALSE);
+            return 0;
+        }
         T.dragging = true; T.drag_x = T.drag_x2 = GET_X_LPARAM(lp);
         SetCapture(h);
         return 0;
@@ -392,6 +500,28 @@ static LRESULT CALLBACK timeline_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_MOUSEMOVE:
     {
         int x = GET_X_LPARAM(lp);
+        if (T.sb_drag)
+        {
+            RECT tr, th; bar_rects(&tr, &th);
+            int64_t a, b; full_span(&a, &b);
+            int64_t d = (int64_t)((double)(x - T.sb_x) / (double)(tr.right - tr.left > 0 ? tr.right - tr.left : 1) * (double)(b - a));
+            set_view(T.sb_vlo + d, T.sb_vhi + d);
+            return 0;
+        }
+        {
+            POINT pt = { x, GET_Y_LPARAM(lp) };
+            bool hot = false;
+            if (in_bar(pt)) { RECT tr, th; bar_rects(&tr, &th); hot = pt.x >= th.left && pt.x < th.right; }
+            if (hot != T.sb_hot) { T.sb_hot = hot; InvalidateRect(h, NULL, FALSE); }
+            if (in_bar(pt))
+            {
+                if (T.hover >= 0) { T.hover = -1; InvalidateRect(h, NULL, FALSE); }
+                TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, h, 0 };
+                TrackMouseEvent(&tme);
+                return 0;
+            }
+        }
+        if (T.picking) { T.pick_x2 = x; InvalidateRect(h, NULL, FALSE); }
         if (T.dragging) { T.drag_x2 = x; InvalidateRect(h, NULL, FALSE); }
         else if (T.panning)
         {
@@ -405,9 +535,23 @@ static LRESULT CALLBACK timeline_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         TrackMouseEvent(&tme);
         return 0;
     }
-    case WM_MOUSELEAVE: if (T.hover >= 0) { T.hover = -1; InvalidateRect(h, NULL, FALSE); } return 0;
+    case WM_MOUSELEAVE: if (T.hover >= 0 || T.sb_hot) { T.hover = -1; T.sb_hot = false; InvalidateRect(h, NULL, FALSE); } return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT)
+        {
+            POINT pt; GetCursorPos(&pt); ScreenToClient(h, &pt);
+            if (in_bar(pt) || T.sb_drag) { SetCursor(LoadCursorW(NULL, IDC_ARROW)); return TRUE; }
+        }
+        break;
+    case WM_CAPTURECHANGED: if (T.sb_drag && (HWND)lp != h) { T.sb_drag = false; InvalidateRect(h, NULL, FALSE); } break;
     case WM_LBUTTONUP:
     {
+        if (T.sb_drag)
+        {
+            T.sb_drag = false; ReleaseCapture(); InvalidateRect(h, NULL, FALSE);
+            POINT pt = { 0, 0 }; notify(TLN_VIEW, T.vlo, T.vhi, pt);
+            return 0;
+        }
         if (!T.dragging) return 0;
         T.dragging = false;
         ReleaseCapture();
@@ -430,12 +574,48 @@ static LRESULT CALLBACK timeline_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_MBUTTONUP: if (T.panning) { T.panning = false; ReleaseCapture(); } return 0;
-    case WM_LBUTTONDBLCLK: timeline_reset_zoom(); { POINT pt = { 0, 0 }; notify(TLN_VIEW, T.vlo, T.vhi, pt); } return 0;
+    case WM_LBUTTONDBLCLK:
+    {
+        if (!T.n || T.st.chart == 3) return 0;
+        POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        if (in_bar(pt)) { timeline_reset_zoom(); POINT z = { 0, 0 }; notify(TLN_VIEW, T.vlo, T.vhi, z); return 0; }   // the scroll bar: everything
+        // the start of a range; the next click is its end
+        RECT p = plot_rect();
+        int x = pt.x < p.left ? p.left : pt.x > p.right ? p.right : pt.x;
+        T.dragging = false;
+        T.picking = true; T.pick_t = t_of(x, &p); T.pick_x2 = x;
+        InvalidateRect(h, NULL, FALSE);
+        return 0;
+    }
     case WM_RBUTTONUP: { POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) }; ClientToScreen(h, &pt); notify(TLN_MENU, 0, 0, pt); return 0; }
     case WM_KEYDOWN:
+        if (wp == VK_ESCAPE && T.picking) { T.picking = false; InvalidateRect(h, NULL, FALSE); return 0; }
         if (wp == VK_ESCAPE && T.shi) { POINT pt = { 0, 0 }; timeline_set_range(0, 0); notify(TLN_RANGE, 0, 0, pt); return 0; }
+        if (has_bar())
+        {
+            int64_t span = T.vhi - T.vlo, a, b; full_span(&a, &b);
+            switch (wp)
+            {
+            case VK_LEFT: pan_by(-span / 10); return 0;
+            case VK_RIGHT: pan_by(span / 10); return 0;
+            case VK_PRIOR: pan_by(-span * 9 / 10); return 0;
+            case VK_NEXT: pan_by(span * 9 / 10); return 0;
+            case VK_HOME: pan_by(a - T.vlo); return 0;
+            case VK_END: pan_by(b - T.vhi); return 0;
+            }
+        }
         break;
-    case WM_GETDLGCODE: return DLGC_WANTARROWS;
+    case WM_GETDLGCODE:
+    {
+        // the dialog keys the timeline uses itself: Esc while a range is marked or set (else the window's Esc), the paging keys
+        MSG *m = (MSG *)lp;
+        if (m && m->message == WM_KEYDOWN)
+        {
+            if (m->wParam == VK_ESCAPE && (T.picking || T.shi)) return DLGC_WANTARROWS | DLGC_WANTMESSAGE;
+            if (m->wParam == VK_PRIOR || m->wParam == VK_NEXT || m->wParam == VK_HOME || m->wParam == VK_END) return DLGC_WANTARROWS | DLGC_WANTMESSAGE;
+        }
+        return DLGC_WANTARROWS;
+    }
     }
     return DefWindowProcW(h, msg, wp, lp);
 }

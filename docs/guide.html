@@ -30,7 +30,9 @@
 
 <p>QuickEventSearch finds events in the Windows event logs as you type. It looks like Event Viewer (the logs on the
 left, the events and the selected event in the middle, Actions on the right), with a search box on top and a
-timeline of the events found. It keeps its own index of the events, so a search over every log takes milliseconds.</p>
+timeline of the events found. It keeps its own index of the events, so a search over every log takes milliseconds.
+Two more tabs sit next to the events: <b>CrashForensics</b>, which explains the computer's crashes, and <b>Error
+codes</b>, a glossary of Windows' error codes.</p>
 
 <ul class="toc">
   <li>1. Installing and starting</li><li>2. The window</li><li>3. Searching</li><li>4. Filters, When, history and bookmarks</li>
@@ -54,17 +56,22 @@ administrator</b> (or the button in Settings) to include it.</div>
 <tr><td>Log tree (left)</td><td>As in Event Viewer: Windows Logs, Applications and Services Logs, Saved Logs. Choosing a
 log or folder limits the search to it; <i>Event Viewer (Local)</i> searches every log. Right-click a log for its
 actions.</td></tr>
-<tr><td>Search box</td><td>Type words, fields and operators (section 3). Results appear as you type.</td></tr>
+<tr><td>Search box</td><td>Type words, fields and operators (section 3). Results appear as you type. Its frame takes
+the theme's accent colour while you type in it.</td></tr>
 <tr><td>Filter</td><td>A saved search added to yours: Errors and critical, Application crashes, Sign-ins… (section 4).</td></tr>
 <tr><td>When</td><td>All, Last hour, Last 4 hours, Last day, Last week, Last year.</td></tr>
-<tr><td>Timeline</td><td>The events found over time, by level (section 5).</td></tr>
+<tr><td>Tabs</td><td>Under the search row: <b>Events</b> (the timeline, the list and the event), <b>CrashForensics</b>
+(section 6a) and <b>Error codes</b> (section 6b), with the tab's own buttons beside them. Ctrl+Shift+E / K / G. Typing a
+search, or choosing a filter, goes back to Events.</td></tr>
+<tr><td>Timeline</td><td>The events found over time, by level, with a scroll bar under it (section 5).</td></tr>
 <tr><td>Event list</td><td>Level, Date and Time, Source, Event ID, Task Category, Log, and optional columns. Click a
 header to sort.</td></tr>
 <tr><td>General / Details</td><td>The selected event: a summary and its message, or its XML.</td></tr>
 <tr><td>Actions (right)</td><td>One click runs an action, grouped as in Event Viewer.</td></tr>
 <tr><td>Status bar</td><td>Events found and the search time, the filter, the time range, the index and live updates.</td></tr>
 </table>
-<p>The arrows at both ends of the search row hide and show the panes: <b>◀</b> on the left hides the log tree,
+<p>The search row (the arrows, the search box, the filter and When) has one height, and its edges line up with the
+tabs under it. The arrows at both ends of the search row hide and show the panes: <b>◀</b> on the left hides the log tree,
 <b>▶</b> on the right hides the Actions pane (click again, or View › Log tree / Actions pane, Ctrl+Alt+Left / Right).</p>
 <p>Drag the bars between the panes to resize them: the log tree, the Actions pane, the timeline's height and the
 split between the list and the event pane. The sizes are remembered.</p>
@@ -105,10 +112,15 @@ appear in the Bookmarks menu.</p>
 <ul>
 <li><b>Charts</b> (right-click, or View › Timeline): bars, lines or area by level (errors red, warnings amber, the
 rest blue), or a heat map of the week (days by hours) that shows when events happen.</li>
-<li><b>Zoom</b> with the mouse wheel; pan with Shift+wheel or by dragging with the middle button; double-click shows
-everything. The bars adapt from seconds to months.</li>
-<li><b>Time range:</b> drag across the timeline to keep only the events of that range in the list. Esc on the
-timeline, or <i>Clear the time range</i>, shows all again; <i>Zoom to the time range</i> enlarges it.</li>
+<li><b>Zoom</b> with the mouse wheel; pan with Shift+wheel or by dragging with the middle button. The bars adapt
+from seconds to months.</li>
+<li><b>Scroll bar</b> (under the axis): its thumb is the part of the whole span in view. Drag it to move along the
+time; click the track to move a page; double-click it to show everything. With the timeline focused, Left / Right
+move, Page Up / Page Down move a page, Home / End go to the start / end.</li>
+<li><b>Time range:</b> drag across the timeline to keep only the events of that range in the list; or
+<b>double-click</b> where the range starts (a line marks it, and the range follows the pointer) and <b>click</b> where
+it ends. Esc on the timeline cancels a range being marked, or clears the range (as <i>Clear the time range</i>
+does); <i>Zoom to the time range</i> enlarges it.</li>
 <li>Pointing at a bar shows its time and counts; clicking selects its first event.</li>
 <li><b>Timeline report</b> (right-click the timeline, View › Timeline, or Actions): the events found as a PDF (the
 chart, the busiest periods, the week's heat map, the sources, event IDs and logs that occur most) or as a CSV with every
@@ -122,6 +134,8 @@ passed on.</li>
 <tr><td>Event Properties (Enter)</td><td>The event in a window of its own, General and Details, with Previous and Next.</td></tr>
 <tr><td>Copy / Copy as XML</td><td>Ctrl+C, Ctrl+Shift+C.</td></tr>
 <tr><td>Filter by this source / event ID</td><td>Searches for the selected event's source (and ID).</td></tr>
+<tr><td>Look up its error codes (Ctrl+Shift+L)</td><td>The codes written in the event (0x numbers, and numbers after
+"error", "code", "status") in the Error codes tab, explained (section 6b).</td></tr>
 <tr><td>Events around this one</td><td>Every event of every log within 5 minutes of it, the event selected: what
 happened just before and after.</td></tr>
 <tr><td>Save as CSV / XML</td><td>The events found, in the list's order (CSV opens in Excel).</td></tr>
@@ -180,7 +194,10 @@ are in its language.</p>
 <h2>7. The index and privacy</h2>
 <p>The index is <code>%LOCALAPPDATA%\QuickEventSearch\index.qes</code>, with <code>settings.json</code> and
 <code>history.json</code> beside it. It lives in your own profile, readable only by you and administrators, because it
-holds what the logs hold (accounts, computer names, commands). Nothing is sent anywhere.</p>
+holds what the logs hold (accounts, computer names, commands). Nothing is sent anywhere, with two exceptions you
+choose: <b>Function names</b> in CrashForensics (off by default) asks Microsoft's public symbol server for symbols,
+sending the names and ids of the modules in the dumps; <b>Microsoft documentation</b> in Error codes opens Microsoft's
+page in your browser. Crash dumps are read on the computer and never leave it; reports name files only.</p>
 <p>New events arrive <b>live</b>: the program subscribes to every log it reads and adds new events within a second or
 two (the status bar shows how many logs are followed). Every 5 minutes it also looks for new logs. Events older than
 the days kept are dropped; F5 updates at once; Rebuild the index reads everything again.</p>
@@ -208,6 +225,8 @@ the days kept are dropped; F5 updates at once; Rebuild the index reads everythin
 <tr><td>Ctrl+Shift+K</td><td>The CrashForensics tab</td><td>Ctrl+Shift+E</td><td>The Events tab</td></tr>
 <tr><td>Ctrl+Shift+G</td><td>The Error codes tab</td><td>Ctrl+Shift+L</td><td>Look up the codes of the event shown</td></tr>
 <tr><td>F5</td><td>Update the index</td><td>Esc</td><td>Clear the search, then hide to the tray</td></tr>
+<tr><td>Double-click, then click (timeline)</td><td>Mark a time range from start to end</td><td>Esc (timeline)</td><td>Cancel the range being marked, or clear the range</td></tr>
+<tr><td>Left / Right, Page Up / Down (timeline)</td><td>Move along the time, a little or a page</td><td>Home / End (timeline)</td><td>Go to the start / the end</td></tr>
 </table>
 
 <h2>10. Search syntax reference</h2>
@@ -254,6 +273,15 @@ that (Log Properties shows its size and what happens when it is full).</li>
 <li><b>The XML of an event says it is no longer in the log</b>: the log overwrote or was cleared after it was indexed;
 the index still has its message and data.</li>
 <li><b>The index seems wrong</b>: Settings › Rebuild the index.</li>
+<li><b>CrashForensics names no driver for a blue screen</b>: Windows kept no dump (the tab's crash dump settings say
+why and what to change), or the dump is in C:\Windows\Minidump and needs administrator rights (File › Restart as
+administrator).</li>
+<li><b>The stacks show module+0x… instead of function names</b>: Function names is off (the default), or Debugging
+Tools for Windows is not installed.</li>
+<li><b>An error code has no description</b>: this Windows has no text for it (the glossary says so); Microsoft
+documentation may.</li>
+<li><b>The timeline shows only part of the time</b>: it is zoomed in; the scroll bar moves along the time, and a
+double-click on it shows everything.</li>
 </ul>
 
 </body>

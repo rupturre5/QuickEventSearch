@@ -2,19 +2,22 @@
 
 Instant search in the Windows event logs for Windows 10 and 11, written in C (Win32). The window is laid out like
 Event Viewer (the logs on the left, the events and the selected event in the middle, Actions on the right) with
-QuickSearch's search box on top and a timeline of the events found. The program needs no runtime: the C runtime is
-linked in (`/MT`).
+QuickSearch's search box on top and a timeline of the events found, and two more tabs: CrashForensics (why the
+computer or a program crashed) and Error codes (a glossary of Windows' error codes). The program needs no runtime: the
+C runtime is linked in (`/MT`).
 
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.5.1
+## Status: 1.6.0
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
   `%LOCALAPPDATA%\QuickEventSearch\settings.json`. Themes System, Light, Dark, Gray and Black (menus, lists, tree,
   dialogs). The tray icon, close to the tray, start hidden, a hotkey (off by default), one copy at a time, File >
-  Restart as administrator (for the Security log).
+  Restart as administrator (for the Security log). Under the search row, the tabs Events | CrashForensics | Error
+  codes (Ctrl+Shift+E / K / G) with each tab's buttons. The search row (arrows, search box with a larger font in a
+  frame that takes the accent colour, filter, When) has one height and lines up with the tabs.
 - **Searching:** next to the search box, the filter (Everything, Errors and critical, Application crashes, Unexpected
   shutdowns, Start-up and shutdown, Sign-ins, Failed sign-ins, Services, Windows Update, Installs, PowerShell, Disks,
   Network, and your own) and **When**: All, Last hour, Last 4 hours, Last day, Last week, Last year. Each filter's
@@ -26,8 +29,10 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   Computer, Process ID, Record, Message; Enter or a double-click opens Event Properties (General, Details, Previous,
   Next, Copy); Ctrl+C copies the event, Ctrl+Shift+C its XML.
 - **Timeline:** bars, lines, area or a heat map (day of the week by hour); the mouse wheel zooms, Shift+wheel or the
-  middle button pans, a double-click shows everything; dragging chooses a time range and the list shows only its
-  events (Esc on the timeline clears it); a click on a bar selects its first event; the pointer shows a bar's counts.
+  middle button pans; a scroll bar under the axis (drag the thumb, click the track to page, double-click it to show
+  everything; Left / Right, Page Up / Down, Home / End); dragging, or a double-click at the start and a click at the
+  end, chooses a time range and the list shows only its events (Esc on the timeline cancels or clears it); a click on
+  a bar selects its first event; the pointer shows a bar's counts.
 - **Event Viewer's actions (M4):** Filter by this source, Filter by this event ID, Events around this one (every
   log, ±5 minutes, the event selected); for a log in the tree (right-click, Edit menu or Actions): Properties (type,
   path, maximum size, what happens when full, events, size, dates), Save All Events As (.evtx), Clear Log (saving it
@@ -63,6 +68,9 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
 - **Live (M5):** the program subscribes to every log it reads; new events are in the index and the list within a
   second or two (the status bar shows how many logs it follows). Every 5 minutes it also looks for new logs; live
   changes are saved at most every 5 minutes and on exit.
+- **Privacy:** the index stays in `%LOCALAPPDATA%` (your profile only); nothing is sent anywhere except, when you
+  choose them, CrashForensics' Function names (module names and ids to Microsoft's public symbol server; off by
+  default) and Error codes' Microsoft documentation (opens a page in the browser). Reports name files only.
 - **User guide:** `docs\QuickEventSearch-User-Guide.pdf` (Help > User guide; installed by setup), made from
   `docs\guide.html` by `docs\build-guide.ps1` (Microsoft Edge prints it).
 - **Index:** as in M1 (every log with events, kept up to date, saved in `%LOCALAPPDATA%`), plus Rebuild and the

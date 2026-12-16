@@ -1834,7 +1834,7 @@ static void timeline_menu(POINT pt)
     static const wchar_t *const Charts[] = { L"&Bars", L"&Lines", L"&Area", L"&Heat map (day × hour)" };
     for (int k = 0; k < 4; k++) item(m, CMD_CHART + k, Charts[k], S.chart == k);
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    item(m, CMD_RESET_ZOOM, L"&Show everything\tdouble-click", false);
+    item(m, CMD_RESET_ZOOM, L"&Show everything\tdouble-click the scroll bar", false);
     item(m, CMD_ZOOM_RANGE, L"&Zoom to the time range", false);
     item(m, CMD_CLEAR_RANGE, L"&Clear the time range\tEsc", false);
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
