@@ -281,9 +281,12 @@ incomplete. Narrowing with a field or the log tree first makes any search quicke
 <tr><td><code>qes open &lt;file.qes&gt; &lt;file.evtx&gt;</code></td><td>Reads a saved log into an index</td></tr>
 <tr><td><code>qes err &lt;code or words&gt;</code></td><td>The error code glossary (5, 0x80070005, access denied)</td></tr>
 <tr><td><code>qes crash &lt;file.qes&gt; [file.dmp | folder] [--symbols]</code></td><td>The crash analysis as text (of an index, of one dump or of a folder of dumps)</td></tr>
-<tr><td><code>qes channels [--all]</code> · <code>latest</code> · <code>message</code> · <code>xml</code></td><td>The logs and their events, read directly (message and xml end with exit code 1 when the log no longer has the event)</td></tr>
+<tr><td><code>qes channels [--all]</code> · <code>latest</code> · <code>message</code> · <code>xml</code></td><td>The logs and their events, read directly (exit code 1 when the log does not exist or no longer has the event)</td></tr>
 <tr><td><code>qes version</code></td><td>The program's version</td></tr>
 </table>
+<p>Exit codes: <b>0</b> done; <b>1</b> an error, with the reason on the error output (a bad search, a log that does
+not exist, an event the log no longer has, a missing file, a regular expression too costly to finish); <b>2</b> wrong
+arguments (the usage is printed).</p>
 
 <h2>12. Troubleshooting</h2>
 <ul>

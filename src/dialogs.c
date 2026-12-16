@@ -297,9 +297,12 @@ static void f_fill(void)
     xfree(names);
 }
 
+static int f_cur = -1;   // the filter the fields show (not the list's selection, which renaming a row redraws)
+
 static void f_load(void)
 {
     int i = list_sel();
+    f_cur = i;
     if (i < 0 || i >= nwf) return;
     loading = true;
     SetDlgItemTextW(dlg, ID_NAME, wf[i].name); SetDlgItemTextW(dlg, ID_SEARCH, wf[i].search); SetDlgItemTextW(dlg, ID_MACRO, wf[i].macro);
@@ -309,7 +312,7 @@ static void f_load(void)
 
 static void f_store(void)
 {
-    int i = list_sel();
+    int i = f_cur;
     if (loading || i < 0 || i >= nwf) return;
     Filter *x = &wf[i];
     xfree(x->name); xfree(x->search); xfree(x->macro);
@@ -319,12 +322,29 @@ static void f_store(void)
     list_rename(i, x->name);
     wchar_t err[300];
     Query *q = query_parse(x->search, x->opts, err, 300);
+    if (q && x->macro[0])
+    {
+        // a macro name the search language takes for something else, or one an earlier filter already has
+        if (query_is_field(x->macro)) swprintf(err, 300, L"%ls: is a search field, so this macro would never be used; pick another name", x->macro), q = (query_free(q), NULL);
+        else for (int j = 0; j < i; j++)
+            if (wf[j].macro && !_wcsicmp(wf[j].macro, x->macro))
+            { swprintf(err, 300, L"%ls: is already the macro of \"%ls\" (higher in the list), which wins", x->macro, wf[j].name); q = (query_free(q), NULL); break; }
+    }
     SetDlgItemTextW(dlg, ID_ERR, q ? L"" : err);
     query_free(q);
 }
 
 static void f_ok(void)
 {
+    f_store();   // the fields as they are now
+    // a filter with a search but no name is not thrown away unseen: ask for the name
+    for (int i = 0; i < nwf; i++)
+        if (blank(wf[i].name) && !blank(wf[i].search))
+        {
+            list_select(i); f_load(); SetFocus(item(ID_NAME));
+            MessageBoxW(dlg, L"This filter has a search but no name. Give it a name, or clear its search to drop it.", L"Organize filters", MB_OK | MB_ICONWARNING);
+            return;
+        }
     for (int i = nwf - 1; i >= 0; i--) if (blank(wf[i].name)) f_drop(i);
     if (nwf == 0) f_defaults();
     const wchar_t *active = fs->filter >= 0 && fs->filter < fs->nfilters ? fs->filters[fs->filter].name : L"";
@@ -377,7 +397,7 @@ static void f_command(int id, int code)
 
 bool dlg_filters(HWND owner, const Theme *t, AppSettings *s, const wchar_t *add_search)
 {
-    th = t; fs = s; f_saved = false;
+    th = t; fs = s; f_saved = false; f_cur = -1;
     for (int i = 0; i < s->nfilters; i++) f_push(s->filters[i].name, s->filters[i].search, s->filters[i].macro, s->filters[i].opts);
     if (add_search)
     {
@@ -449,7 +469,12 @@ static void ab_command(int id, int code)
     if (id != IDOK) return;
     wchar_t *t = text_of(ID_NAME), *name = trim_dup(t);
     xfree(t);
-    if (!name[0]) { xfree(name); return; }
+    if (!name[0])
+    {
+        xfree(name); SetFocus(item(ID_NAME));
+        MessageBoxW(dlg, L"Give the bookmark a name.", L"Add to bookmarks", MB_OK | MB_ICONWARNING);
+        return;
+    }
     const wchar_t *filter = bs->filter >= 0 && bs->filter < bs->nfilters ? bs->filters[bs->filter].name : NULL;
     Bookmark b = { 0 };
     b.name = name;
@@ -533,6 +558,14 @@ static void ob_store(void)
 
 static void ob_save(int open)
 {
+    // a bookmark whose name was cleared is not deleted unseen (Delete is the way to remove one)
+    for (int i = 0; i < nwb; i++)
+        if (blank(wb_[i].name))
+        {
+            list_select(i); ob_load(); SetFocus(item(ID_NAME));
+            MessageBoxW(dlg, L"This bookmark has no name. Give it one, or use Delete to remove it.", L"Organize bookmarks", MB_OK | MB_ICONWARNING);
+            return;
+        }
     int go = -1, n = 0;
     Bookmark *keep = xmalloc(((size_t)nwb + 1) * sizeof(*keep));
     for (int i = 0; i < nwb; i++)
@@ -699,7 +732,8 @@ static const wchar_t *const Syntax[][2] = {
     { L"date: time: dm:", L"When it was logged (see below)" },
     { L"#Lists and modifiers" }, { L"a;b;c", L"Any of them: id:41;6008  source:disk;ntfs" },
     { L"case: nocase:", L"Match case" }, { L"ww: noww:", L"Match whole words" }, { L"diacritics:", L"Match diacritical marks" },
-    { L"regex:", L"A regular expression: regex:\"fail(ed|ure)\"" }, { L"case:<a b>", L"A modifier applies to a whole group" },
+    { L"regex:", L"A regular expression: regex:\"fail(ed|ure)\"" },
+    { L"regex escapes", L"\\d \\w \\s (and \\D \\W \\S), \\b \\B, \\n \\t \\r, \\ before a symbol; others (\\p{L}, \\x41, [:alpha:]) are errors" }, { L"case:<a b>", L"A modifier applies to a whole group" },
     { L"count:<n>", L"At most n results" },
     { L"#Fast searches" }, { L"id: level: source: log: date:", L"Fields of their own: instant, whatever the size of the index" },
     { L"words, phrases, wildcards", L"Searched in the text on every core of the processor" },

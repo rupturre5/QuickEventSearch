@@ -26,6 +26,17 @@ static int usage(void)
     return 2;
 }
 
+// A log the computer has (a name Event Viewer knows), or a message saying it does not; false then.
+static bool log_exists(const wchar_t *name)
+{
+    EVT_HANDLE h = EvtOpenLog(NULL, name, EvtOpenChannelPath);
+    if (h) { EvtClose(h); return true; }
+    DWORD e = GetLastError();
+    if (e == ERROR_EVT_CHANNEL_NOT_FOUND) fwprintf(stderr, L"There is no log named %ls.\n", name);
+    else fwprintf(stderr, L"The log %ls cannot be read (error %lu).\n", name, e);
+    return false;
+}
+
 static double ms_since(LARGE_INTEGER t0)
 {
     LARGE_INTEGER f, t; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t);
@@ -235,6 +246,7 @@ int wmain(int argc, wchar_t **argv)
     {
         int max = argc > 3 ? _wtoi(argv[3]) : 20, n = 0;
         if (max <= 0) return usage();
+        if (!log_exists(argv[2])) return 1;
         wchar_t err[400], when[32];
         ULONGLONG t0 = GetTickCount64();
         EventRow *r = evt_read_latest(argv[2], max, &n, err, 400);
@@ -256,18 +268,16 @@ int wmain(int argc, wchar_t **argv)
         wchar_t *s = xml ? evt_xml(argv[2], rec) : evt_message(argv[2], rec);
         // an event the log no longer has (or never had) is an error, for scripts
         bool missing = xml ? !s[0] : !wcscmp(s, L"The event is no longer in the log.");
-        if (missing)
-        {
-            // which: the log itself, or only the event
-            EVT_HANDLE h = EvtOpenLog(NULL, argv[2], EvtOpenChannelPath);
-            if (h) { EvtClose(h); fwprintf(stderr, L"The event is no longer in the log.\n"); }
-            else fwprintf(stderr, L"There is no log named %ls (or it cannot be read: error %lu).\n", argv[2], GetLastError());
-        }
+        if (missing && log_exists(argv[2])) fwprintf(stderr, L"The event is no longer in the log.\n");   // else: which log is missing
         else wprintf(L"%ls\n", s);
         xfree(s);
         return missing ? 1 : 0;
     }
-    if (!wcscmp(cmd, L"props") && argc >= 3) { wchar_t *t = evt_log_properties(argv[2]); wprintf(L"%ls", t); xfree(t); return 0; }
+    if (!wcscmp(cmd, L"props") && argc >= 3)
+    {
+        if (!log_exists(argv[2])) return 1;
+        wchar_t *t = evt_log_properties(argv[2]); wprintf(L"%ls", t); xfree(t); return 0;
+    }
     if (!wcscmp(cmd, L"export") && argc >= 4)
     {
         wchar_t err[400];

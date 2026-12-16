@@ -194,7 +194,8 @@ Query *query_build(const wchar_t *text, SearchOptions o, const wchar_t *filter, 
                    wchar_t *err, int errcap);
 void query_free(Query *q);
 int query_limit(const Query *q);   // count:<n>, -1 = none
-bool query_incomplete(const Query *q);   // the last run gave up on a too costly regular expression
+bool query_incomplete(const Query *q);
+bool query_is_field(const wchar_t *name);   // the last run gave up on a too costly regular expression
 // The matching events (store indices), newest first. channels: NULL for every log, else one byte per store channel
 // (non-zero: searched). [lo, hi): the time (FILETIME) searched (0, INT64_MAX: all). The caller holds the store's
 // lock (shared) and frees the result.

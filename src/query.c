@@ -233,6 +233,13 @@ static const struct { const wchar_t *name; int text; int num; } Fields[] = {
     { L"date", 0, N_TIME }, { L"dm", 0, N_TIME }, { L"time", 0, N_TIME },
 };
 
+// A search field's name (id, level, source…): a macro with that name could never be reached.
+bool query_is_field(const wchar_t *name)
+{
+    for (size_t i = 0; i < sizeof(Fields) / sizeof(Fields[0]); i++) if (!_wcsicmp(name, Fields[i].name)) return true;
+    return false;
+}
+
 static int level_of(const wchar_t *v)
 {
     static const struct { const wchar_t *name; int level; } L[] = {

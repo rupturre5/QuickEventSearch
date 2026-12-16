@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.6.5
+## Status: 1.6.6
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -79,9 +79,14 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   index is read again once.
 - **Command line (`qes`):** `index <file.qes> [days] [threads]`, `search <file.qes> "<search>" [n]`,
   `batch <file.qes> tests\searches.txt`, `stats <file.qes>`, `props <log>`, `export <log> <file.evtx>`,
-  `open <file.qes> <file.evtx>`, `channels [--all]`, `latest <log> [n]`, `message|xml <log> <record>` (exit 1 when
-  the log no longer has it), `crash <file.qes> [file.dmp | folder] [--symbols]`, `err <code or words>`, `version`.
-- **Tests:** `build-native.cmd test`: 117 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+  `open <file.qes> <file.evtx>`, `channels [--all]`, `latest <log> [n]`, `message|xml <log> <record>`,
+  `crash <file.qes> [file.dmp | folder] [--symbols]`, `err <code or words>`, `version`. Exit codes: 0 done, 1 an error
+  (a bad search, a log that does not exist, an event the log no longer has, a missing file, a regular expression too
+  costly to finish, with the reason on stderr), 2 wrong arguments (the usage is printed).
+- **Since 1.6.3:** one copy per data folder (a second start shows that folder's window); a too costly regular expression
+  stops within seconds with a red "results incomplete" status; CrashForensics buttons that do not fit are under **»**;
+  `exit.log` in the data folder says why each run ended; Actions pane items run on a click only.
+- **Tests:** `build-native.cmd test`: 121 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan

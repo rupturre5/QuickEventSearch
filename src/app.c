@@ -58,6 +58,7 @@ static wchar_t instance_name[80];      // the mutex of this data folder (one ins
 static uintptr_t instance_tag;         // ... and the mark on the main window, so that a second start finds this folder's window
 #define INSTANCE_PROP L"QuickEventSearch.Instance"
 static void note_exit(const wchar_t *why);
+static ULONGLONG menu_closed_at;   // when a menu (the window's or the tray's) last closed: Exit from a menu comes right after
 static AppSettings S;
 static HistItem *hist; static int nhist;
 static NOTIFYICONDATAW tray;
@@ -416,6 +417,11 @@ static void search_ex(bool keep)
     xfree(m); xfree(text);
     if (!q)
     {
+        // a slower search still running for the old text must not come back and replace this message
+        InterlockedIncrement(&search_id);
+        EnterCriticalSection(&req_cs);
+        if (next_req) { query_free(next_req->q); xfree(next_req->scope); xfree(next_req); next_req = NULL; InterlockedDecrement(&pending); }
+        LeaveCriticalSection(&req_cs);
         wcscpy_s(search_error, 300, err);
         // the results stay; the status says what is wrong
         wchar_t found[32]; thousands(nhits, found, 32);
@@ -1765,7 +1771,12 @@ static void command(int id)
     Theme t = theme_now();
     switch (id)
     {
-    case CMD_EXIT: note_exit(L"Exit (the menu, the tray menu or command 1000)"); DestroyWindow(hwnd); break;
+    case CMD_EXIT:
+        // where Exit came from, so that an unexplained exit can be told apart from a click
+        if (InSendMessageEx(NULL) & ISMEX_SEND) note_exit(L"Exit: command 1000 sent by another program or thread");
+        else if (GetTickCount64() - menu_closed_at < 3000) note_exit(L"Exit: chosen in the menu or the tray menu");
+        else note_exit(L"Exit: command 1000 posted, not from a menu (another program?)");
+        DestroyWindow(hwnd); break;
     case CMD_SHOW: show_window(); break;
     case CMD_REFRESH: SetEvent(wake_indexer); status(L"Updating the index…"); break;
     case CMD_REBUILD:
@@ -2175,7 +2186,7 @@ static void layout(void)
     ShowWindow(htree, S.hide_left ? SW_HIDE : SW_SHOW);
     ShowWindow(hactions, S.hide_right ? SW_HIDE : SW_SHOW);
     if (!S.hide_left) MoveWindow(htree, 0, 0, left, H, TRUE);
-    if (!S.hide_right) MoveWindow(hactions, W - right, 0, right, H, TRUE);
+    if (!S.hide_right) { MoveWindow(hactions, W - right, 0, right, H, TRUE); InvalidateRect(hactions, NULL, TRUE); }   // owner-drawn rows fit the width: repaint all, not only the new strip
     int y = g + sh + g;
     int vh = D(28);
     layout_strip(cx, y, cw, vh);
@@ -2708,6 +2719,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_APP_SHOW: show_window(); return 0;
     case WM_APP_QUIT: note_exit(L"asked to close by setup (the exit event)"); DestroyWindow(h); return 0;
     case WM_ENDSESSION: if (wp) note_exit(L"Windows is ending the session"); break;
+    case WM_EXITMENULOOP: menu_closed_at = GetTickCount64(); break;
     case WM_COMMAND:
     {
         int id = LOWORD(wp), code = HIWORD(wp);

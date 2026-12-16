@@ -64,6 +64,12 @@ static void class_escape(Regex *re, RNode *c, wchar_t e)
     }
 }
 
+// An escape this engine does not know (\p{L}, \x41, \u00e9, \1, \k…): an error, not a silent literal letter.
+static bool unknown_escape(wchar_t e)
+{
+    return ((e >= 'a' && e <= 'z') || (e >= 'A' && e <= 'Z') || (e >= '1' && e <= '9')) && !wcschr(L"bBdDwWsSnrtfv", e);
+}
+
 static wchar_t simple_escape(wchar_t e)
 {
     switch (e) { case 'n': return '\n'; case 't': return '\t'; case 'r': return '\r'; case 'f': return '\f'; case 'v': return '\v'; case '0': return 0; }
@@ -84,9 +90,12 @@ static RNode *parse_class(RP *p)
     {
         first = false;
         wchar_t a = p->p[p->i++];
+        if (a == '[' && p->i < p->n && (p->p[p->i] == ':' || p->p[p->i] == '=' || p->p[p->i] == '.'))
+        { p->err = L"[:alpha:] classes are not supported (use \\w, \\d, \\s or a range such as a-z)"; return c; }
         if (a == '\\' && p->i < p->n)
         {
             wchar_t e = p->p[p->i++];
+            if (unknown_escape(e) && e != 'b' && e != 'B') { p->err = L"this \\ escape is not supported (supported: \\d \\w \\s \\n \\t \\r and \\ before a symbol)"; return c; }
             if (wcschr(L"dwsDWS", e))
             {
                 if (iswupper(e)) { p->err = L"\\D, \\W and \\S are not supported inside [ ]"; return c; }
@@ -133,6 +142,7 @@ static RNode *parse_atom(RP *p)
     {
         if (p->i >= p->n) { p->err = L"the pattern ends with \\"; return NULL; }
         wchar_t e = p->p[p->i++];
+        if (unknown_escape(e)) { p->err = L"this \\ escape is not supported (supported: \\d \\w \\s \\b \\B \\n \\t \\r and \\ before a symbol)"; return NULL; }
         if (e == 'b') return new_node(p, R_WORDB);
         if (e == 'B') return new_node(p, R_NWORDB);
         if (wcschr(L"dwsDWS", e)) { RNode *c = new_node(p, R_CLASS); class_escape(p->re, c, e); c->negate = iswupper(e) != 0; return c; }

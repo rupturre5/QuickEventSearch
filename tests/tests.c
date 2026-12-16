@@ -158,6 +158,10 @@ int main(void)
         expect(b, L"regex:\"failed|needle\"", both);
         expect(b, L"regex:\"x|needle\"", need7);                      // a one-letter alternative: no prefilter
         expect(b, L"regex:\"ne+dle h\"", need7);
+        expect(b, L"regex:\"\\p{L}\"", -1);                          // escapes it does not know are errors, not letters
+        expect(b, L"regex:\"[[:alpha:]]\"", -1);
+        expect(b, L"regex:\"\\x41\"", -1);
+        expect(b, L"regex:\"needle\\s\\w\"", need7);                 // the known ones still work
         expect(b, L"ww:needl", 0);
         expect(b, L"ww:needle", need7);
         expect(b, L"d Failed", fail13);                               // short words (2 characters and 1)
