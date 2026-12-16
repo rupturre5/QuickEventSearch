@@ -54,6 +54,9 @@ static RECT strip_rect;                       // the view strip (Events | CrashF
 static HFONT font, bold_font;
 static int dpi = 96;
 static HANDLE instance_mutex;
+static wchar_t instance_name[80];      // the mutex of this data folder (one instance per folder)
+static uintptr_t instance_tag;         // ... and the mark on the main window, so that a second start finds this folder's window
+#define INSTANCE_PROP L"QuickEventSearch.Instance"
 static AppSettings S;
 static HistItem *hist; static int nhist;
 static NOTIFYICONDATAW tray;
@@ -566,9 +569,21 @@ static Theme theme_now(void)
     return t;
 }
 
+// Event Properties asks for row k (its last row ± 1). The results may have changed under it (the live index adds
+// events at the top): the step is taken from where the event it shows is now.
+static int prop_event = -1, prop_asked;   // the event shown, and the row the dialog asked for it (its own count)
+
 static bool get_event(int k, wchar_t **title, wchar_t **text, wchar_t **xml)
 {
+    int asked = k;
+    if (prop_event >= 0)
+    {
+        int now = -1;
+        for (int i = 0; i < nhits && now < 0; i++) if (hits[i] == prop_event) now = i;
+        if (now >= 0) k = now + (asked - prop_asked);
+    }
     if (k < 0 || k >= nhits) return false;
+    prop_event = hits[k]; prop_asked = asked;
     select_row(k);
     wchar_t t[120]; swprintf(t, 120, L"Event Properties  (%d of %d)", k + 1, nhits);
     *title = wdup(t);
@@ -582,6 +597,7 @@ static void properties(void)
     int r = selected_row();
     if (r < 0) return;
     Theme t = theme_now();
+    prop_event = -1;
     dlg_event(hwnd, &t, r, get_event);
 }
 
@@ -1126,7 +1142,7 @@ static void restart_as_admin(void)
     SHELLEXECUTEINFOW se = { sizeof(se) };
     se.lpVerb = L"runas"; se.lpFile = exe; se.nShow = SW_SHOWNORMAL; se.hwnd = hwnd;
     if (ShellExecuteExW(&se)) { DestroyWindow(hwnd); return; }
-    instance_mutex = CreateMutexW(NULL, TRUE, L"Local\\QuickEventSearch.Instance");
+    instance_mutex = CreateMutexW(NULL, TRUE, instance_name);
     status(L"Not restarted: %ls", GetLastError() == ERROR_CANCELLED ? L"cancelled." : L"Windows refused.");
 }
 
@@ -2724,6 +2740,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_CLOSE: if (S.close_to_tray) hide_window(); else DestroyWindow(h); return 0;   // Exit is also in the tray menu
     case WM_DESTROY:
+        RemovePropW(h, INSTANCE_PROP);
     {
         read_widths();
         WINDOWPLACEMENT wpl = { sizeof(wpl) };
@@ -2800,17 +2817,18 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show)
     inst = hi;
     if (cmd && wcsstr(cmd, L"--self-test")) return self_test();
     // one instance per data folder: a second start shows the running one (QUICKEVENTSEARCH_HOME: another folder, another instance)
-    wchar_t mutex_name[80] = L"Local\\QuickEventSearch.Instance";
-    if (GetEnvironmentVariableW(L"QUICKEVENTSEARCH_HOME", NULL, 0))
-    {
-        uint32_t hsh = 2166136261u;
-        for (const wchar_t *c = data_dir(); *c; c++) hsh = (hsh ^ (uint32_t)towlower(*c)) * 16777619u;
-        swprintf(mutex_name, 80, L"Local\\QuickEventSearch.Instance.%08x", hsh);
-    }
-    instance_mutex = CreateMutexW(NULL, TRUE, mutex_name);
+    uint32_t hsh = 2166136261u;
+    for (const wchar_t *c = data_dir(); *c; c++) hsh = (hsh ^ (uint32_t)towlower(*c)) * 16777619u;
+    instance_tag = (uintptr_t)hsh | 1;   // never 0 (a window without the mark reads 0)
+    wcscpy_s(instance_name, 80, L"Local\\QuickEventSearch.Instance");
+    if (GetEnvironmentVariableW(L"QUICKEVENTSEARCH_HOME", NULL, 0)) swprintf(instance_name, 80, L"Local\\QuickEventSearch.Instance.%08x", hsh);
+    instance_mutex = CreateMutexW(NULL, TRUE, instance_name);
     if (GetLastError() == ERROR_ALREADY_EXISTS)
     {
-        HWND other = FindWindowW(CLASS_NAME, NULL);
+        // the window of the copy that uses this data folder (another folder's copy is left alone)
+        HWND other = NULL;
+        while ((other = FindWindowExW(NULL, other, CLASS_NAME, NULL)) != NULL)
+            if ((uintptr_t)GetPropW(other, INSTANCE_PROP) == instance_tag) break;
         if (other) { AllowSetForegroundWindow(ASFW_ANY); PostMessageW(other, WM_APP_SHOW, 0, 0); }
         return 0;
     }
@@ -2853,6 +2871,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show)
         if (MonitorFromRect(&want, MONITOR_DEFAULTTONULL)) { x = S.win_x; y = S.win_y; }   // still on a screen
     }
     CreateWindowExW(0, CLASS_NAME, L"QuickEventSearch", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y, ww, wh, NULL, NULL, hi, NULL);
+    if (hwnd) SetPropW(hwnd, INSTANCE_PROP, (HANDLE)instance_tag);
     if (!hwnd) return 1;
     tray_add();
     register_hotkey();

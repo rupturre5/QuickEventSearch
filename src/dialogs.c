@@ -350,7 +350,23 @@ static void f_command(int id, int code)
     case ID_NAME: case ID_SEARCH: case ID_MACRO: if (code == EN_CHANGE) f_store(); break;
     case ID_O_CASE: case ID_O_WW: case ID_O_DIA: case ID_O_RE: if (code == BN_CLICKED) f_store(); break;
     case ID_NEW: { SearchOptions none = { 0 }; f_push(L"New filter", L"", L"", none); f_fill(); list_select(nwf - 1); f_load(); break; }
-    case ID_DELETE: if (i >= 0 && nwf > 1) { f_drop(i); f_fill(); f_load(); } break;
+    case ID_DELETE:
+        if (i >= 0 && nwf > 1)
+        {
+            // a built-in filter (its macro is one of the defaults): say what goes with it, and how to get it back
+            AppSettings d = { 0 }; settings_default_filters(&d);
+            bool builtin = false;
+            for (int k = 0; k < d.nfilters && !builtin; k++) builtin = wf[i].macro && wf[i].macro[0] && d.filters[k].macro && !_wcsicmp(d.filters[k].macro, wf[i].macro);
+            for (int k = 0; k < d.nfilters; k++) { xfree(d.filters[k].name); xfree(d.filters[k].search); xfree(d.filters[k].macro); }
+            xfree(d.filters);
+            if (builtin)
+            {
+                wchar_t q[300]; swprintf(q, 300, L"\"%ls\" is a built-in filter: its macro %ls: will not work any more.\n\nRestore defaults brings it back. Delete it?", wf[i].name, wf[i].macro);
+                if (MessageBoxW(dlg, q, L"Organize filters", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) break;
+            }
+            f_drop(i); f_fill(); f_load();
+        }
+        break;
     case ID_UP: if (i > 0) { swap_items(wf, sizeof(*wf), i, i - 1); f_fill(); list_select(i - 1); f_load(); } break;
     case ID_DOWN: if (i >= 0 && i + 1 < nwf) { swap_items(wf, sizeof(*wf), i, i + 1); f_fill(); list_select(i + 1); f_load(); } break;
     case ID_DEFAULTS: f_defaults(); f_fill(); f_load(); break;
