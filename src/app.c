@@ -1557,7 +1557,7 @@ static void show_crash(int i)
     swprintf(t, 1600, L"%ls\r\n%d time(s), %ls%ls%ls\r\n", x->title, x->count, a, x->count > 1 ? L" to " : L"", x->count > 1 ? z : L""); wb_add(&b, t);
     if (x->module[0])
     {
-        swprintf(t, 1600, L"Module: %ls%ls%ls%ls%ls%ls%ls\r\n", x->module, x->version[0] ? L" " : L"", x->version, x->company[0] ? L", " : L"", x->company, x->desc[0] ? L", " : L"", x->desc);
+        swprintf(t, 1600, L"Module: %ls%ls%ls%ls%ls\r\n", x->module, x->version[0] ? L" " : L"", x->version, x->desc[0] ? L", " : L"", x->desc);
         wb_add(&b, t);
     }
     swprintf(t, 1600, L"\r\nWhat it means: %ls\r\n\r\nProbable cause (%ls confidence): %ls\r\n\r\nSeen in: %ls\r\n", x->meaning, crash_confidence(x->confidence), x->cause, x->evidence);
@@ -1586,7 +1586,7 @@ static void show_crashes(CrashReport *r)
         wb_add(&b, L"\r\n\r\nSuspects: ");
         for (int i = 0; i < r->nsus && i < 6; i++)
         {
-            swprintf(t, 800, L"%ls%d. %ls%ls%ls%ls (%d crash%ls, %ls)", i ? L";  " : L"", i + 1, r->sus[i].module, r->sus[i].company[0] ? L", " : L"", r->sus[i].company, L"",
+            swprintf(t, 800, L"%ls%d. %ls%ls%ls%ls (%d crash%ls, %ls)", i ? L";  " : L"", i + 1, r->sus[i].module, r->sus[i].desc[0] ? L", " : L"", r->sus[i].desc, L"",
                      r->sus[i].crashes, r->sus[i].crashes == 1 ? L"" : L"es", crash_confidence(r->sus[i].confidence));
             wb_add(&b, t);
         }

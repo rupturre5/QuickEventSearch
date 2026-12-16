@@ -1076,7 +1076,7 @@ static void explain(CrashFinding *x, int n_bsod_groups, int hw_fatal, int hw_cor
         if (third || unknown_maker)
         {
             swprintf(c, CC, L"Probably the driver %ls%ls%ls%ls%ls%ls. %ls Update it from its maker's site, or remove the program or device it belongs to; if it keeps happening, roll back to the version that worked.",
-                     x->module, x->desc[0] || x->company[0] ? L" (" : L"", x->desc, x->desc[0] && x->company[0] ? L", " : L"", x->company, x->desc[0] || x->company[0] ? L")" : L"",
+                     x->module, x->desc[0] ? L" (" : L"", x->desc, L"", L"", x->desc[0] ? L")" : L"",
                      x->addr_hit ? L"The stop code names an address in it." : L"It is the first driver that is not Windows' own on the stack of the crash.");
             x->confidence = x->addr_hit || x->count > 1 ? 2 : 1;
         }
@@ -1174,8 +1174,8 @@ static void explain(CrashFinding *x, int n_bsod_groups, int hw_fatal, int hw_cor
         }
         else if (other_maker)
         {
-            swprintf(c, CC, L"Probably %ls (%ls%ls%ls), a module from another maker loaded into the program (an add-in, overlay, antivirus or driver component). Update or remove the software it belongs to.",
-                     mod, x->company, x->desc[0] ? L", " : L"", x->desc);
+            swprintf(c, CC, L"Probably %ls%ls%ls%ls, a module from another maker loaded into the program (an add-in, overlay, antivirus or driver component). Update or remove the software it belongs to.",
+                     mod, x->desc[0] ? L" (" : L"", x->desc, x->desc[0] ? L")" : L"");
             x->confidence = x->count >= 3 ? 2 : 1;
         }
         else if (windows)
@@ -1439,7 +1439,7 @@ wchar_t *crash_text(const CrashReport *r)
         wb_add(&b, L"\r\nSUSPECTS\r\n");
         for (int i = 0; i < r->nsus; i++)
         {
-            swprintf(t, 2000, L"%d. %ls%ls%ls%ls: %d crash(es), %ls confidence\r\n", i + 1, r->sus[i].module, r->sus[i].company[0] ? L" (" : L"", r->sus[i].company, r->sus[i].company[0] ? L")" : L"",
+            swprintf(t, 2000, L"%d. %ls%ls%ls%ls: %d crash(es), %ls confidence\r\n", i + 1, r->sus[i].module, r->sus[i].desc[0] ? L" (" : L"", r->sus[i].desc, r->sus[i].desc[0] ? L")" : L"",
                      r->sus[i].crashes, crash_confidence(r->sus[i].confidence));
             wb_add(&b, t);
         }
@@ -1457,8 +1457,8 @@ wchar_t *crash_text(const CrashReport *r)
         { swprintf(t, 2000, L"Parameters: 0x%llX, 0x%llX, 0x%llX, 0x%llX\r\n", (unsigned long long)x->p[0], (unsigned long long)x->p[1], (unsigned long long)x->p[2], (unsigned long long)x->p[3]); wb_add(&b, t); }
         if (x->module[0])
         {
-            swprintf(t, 2000, L"Module: %ls%ls%ls%ls%ls%ls%ls\r\n", x->module, x->version[0] ? L" " : L"", x->version,
-                     x->company[0] ? L", " : L"", x->company, x->desc[0] ? L", " : L"", x->desc);
+            swprintf(t, 2000, L"Module: %ls%ls%ls%ls%ls\r\n", x->module, x->version[0] ? L" " : L"", x->version,
+                     x->desc[0] ? L", " : L"", x->desc);   // no maker: a company may be a person's name
             wb_add(&b, t);
         }
         swprintf(t, 2000, L"What it means: %ls\r\nProbable cause (%ls confidence): %ls\r\nSeen in: %ls\r\n", x->meaning, crash_confidence(x->confidence), x->cause, x->evidence);

@@ -284,7 +284,7 @@ bool report_crash(const CrashReport *r, const wchar_t *path, bool pdf, wchar_t *
     if (!pdf)
     {
         WBuf b; wb_init(&b);
-        wb_add(&b, L"Kind,Finding,Times,First,Last,Code,Parameters,Module,Version,Company,Description,Program,What it means,Probable cause,Confidence,Seen in,Stack\r\n");
+        wb_add(&b, L"Kind,Finding,Times,First,Last,Code,Parameters,Module,Version,Description,Program,What it means,Probable cause,Confidence,Seen in,Stack\r\n");
         for (int i = 0; i < r->n; i++)
         {
             const CrashFinding *x = &r->f[i];
@@ -293,9 +293,9 @@ bool report_crash(const CrashReport *r, const wchar_t *path, bool pdf, wchar_t *
             if (x->code) swprintf(code, 16, L"0x%08X", x->code);
             if (x->kind == CF_BSOD) swprintf(par, 100, L"0x%llX 0x%llX 0x%llX 0x%llX", (unsigned long long)x->p[0], (unsigned long long)x->p[1], (unsigned long long)x->p[2], (unsigned long long)x->p[3]);
             swprintf(n, 16, L"%d", x->count);
-            const wchar_t *f[16] = { crash_kind_name(x->kind), x->title, n, a, z, code, par, x->module, x->version, x->company, x->desc, x->app, x->meaning, x->cause,
+            const wchar_t *f[15] = { crash_kind_name(x->kind), x->title, n, a, z, code, par, x->module, x->version, x->desc, x->app, x->meaning, x->cause,
                                      crash_confidence(x->confidence), x->evidence };
-            for (int c = 0; c < 16; c++) { if (c) wb_addc(&b, ','); csv_cell(&b, f[c]); }
+            for (int c = 0; c < 15; c++) { if (c) wb_addc(&b, ','); csv_cell(&b, f[c]); }
             wb_addc(&b, ',');
             wchar_t *st = x->stack ? wdup(x->stack) : wdup(L"");      // one cell: frames joined by " | "
             for (wchar_t *q = st; *q; q++) if (*q == '\r') *q = ' '; else if (*q == '\n') *q = '|';
@@ -305,12 +305,12 @@ bool report_crash(const CrashReport *r, const wchar_t *path, bool pdf, wchar_t *
         }
         if (r->nsus)
         {
-            wb_add(&b, L"\r\nSuspect,Module,Company,Description,Crashes,Confidence\r\n");
+            wb_add(&b, L"\r\nSuspect,Module,Description,Crashes,Confidence\r\n");
             for (int i = 0; i < r->nsus; i++)
             {
                 wchar_t k[16], n[16]; swprintf(k, 16, L"%d", i + 1); swprintf(n, 16, L"%d", r->sus[i].crashes);
-                const wchar_t *f[6] = { k, r->sus[i].module, r->sus[i].company, r->sus[i].desc, n, crash_confidence(r->sus[i].confidence) };
-                for (int c = 0; c < 6; c++) { if (c) wb_addc(&b, ','); csv_cell(&b, f[c]); }
+                const wchar_t *f[5] = { k, r->sus[i].module, r->sus[i].desc, n, crash_confidence(r->sus[i].confidence) };
+                for (int c = 0; c < 5; c++) { if (c) wb_addc(&b, ','); csv_cell(&b, f[c]); }
                 wb_add(&b, L"\r\n");
             }
         }
@@ -349,12 +349,12 @@ bool report_crash(const CrashReport *r, const wchar_t *path, bool pdf, wchar_t *
         pdf_para(p, L, L"The modules named as the cause, ranked by how many crashes they are in and how sure the finding is.", 8.5, PDF_REGULAR, Dim);
         pdf_space(p, 4);
         double xs[6] = { L, L + 22, L + 200, L + 360, L + 420, R };
-        const wchar_t *hd[5] = { L"#", L"Module", L"Company", L"Crashes", L"Confidence" };
+        const wchar_t *hd[5] = { L"#", L"Module", L"Description", L"Crashes", L"Confidence" };
         pdf_row(p, xs, 5, hd, 8.5, PDF_BOLD, Band);
         for (int i = 0; i < r->nsus; i++)
         {
             wchar_t k[16], n[16]; swprintf(k, 16, L"%d", i + 1); swprintf(n, 16, L"%d", r->sus[i].crashes);
-            const wchar_t *cells[5] = { k, r->sus[i].module, r->sus[i].company[0] ? r->sus[i].company : L"(unknown)", n, crash_confidence(r->sus[i].confidence) };
+            const wchar_t *cells[5] = { k, r->sus[i].module, r->sus[i].desc, n, crash_confidence(r->sus[i].confidence) };
             pdf_row(p, xs, 5, cells, 8.5, PDF_REGULAR, (COLORREF)-1);
         }
     }
@@ -390,7 +390,7 @@ bool report_crash(const CrashReport *r, const wchar_t *path, bool pdf, wchar_t *
             }
             if (x->module[0])
             {
-                swprintf(t, 1000, L"Module: %ls%ls%ls%ls%ls%ls%ls", x->module, x->version[0] ? L" " : L"", x->version, x->company[0] ? L", " : L"", x->company, x->desc[0] ? L", " : L"", x->desc);
+                swprintf(t, 1000, L"Module: %ls%ls%ls%ls%ls", x->module, x->version[0] ? L" " : L"", x->version, x->desc[0] ? L", " : L"", x->desc);   // no maker: a company may be a person's name
                 pdf_para(p, L, t, 9, PDF_REGULAR, Ink);
             }
             swprintf(t, 1000, L"What it means: %ls", x->meaning);
