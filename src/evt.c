@@ -262,3 +262,93 @@ void evt_format_time(int64_t filetime, wchar_t *out, int cap)
     if (!filetime || !FileTimeToSystemTime(&ft, &u) || !SystemTimeToTzSpecificLocalTime(NULL, &u, &l)) { out[0] = 0; return; }
     swprintf(out, cap, L"%04d-%02d-%02d %02d:%02d:%02d", l.wYear, l.wMonth, l.wDay, l.wHour, l.wMinute, l.wSecond);
 }
+
+// ------------------------------------------------------------------ a log's properties, clearing and saving it
+
+// A property of any type (strings too), in a buffer the caller frees.
+static EVT_VARIANT *config_any(EVT_HANDLE cfg, EVT_CHANNEL_CONFIG_PROPERTY_ID id)
+{
+    DWORD used = 0;
+    EvtGetChannelConfigProperty(cfg, id, 0, 0, NULL, &used);
+    if (!used) return NULL;
+    EVT_VARIANT *v = xmalloc(used);
+    if (!EvtGetChannelConfigProperty(cfg, id, 0, used, v, &used)) { xfree(v); return NULL; }
+    return v;
+}
+
+static void size_text(uint64_t b, wchar_t *out, int cap)
+{
+    if (b >= 1024ULL * 1024 * 1024) swprintf(out, cap, L"%.1f GB (%llu bytes)", b / 1073741824.0, (unsigned long long)b);
+    else if (b >= 1024 * 1024) swprintf(out, cap, L"%.1f MB (%llu bytes)", b / 1048576.0, (unsigned long long)b);
+    else swprintf(out, cap, L"%.0f KB (%llu bytes)", b / 1024.0, (unsigned long long)b);
+}
+
+static void filetime_text(const EVT_VARIANT *v, wchar_t *out, int cap)
+{
+    if (v && v->Type == EvtVarTypeFileTime && v->FileTimeVal) evt_format_time((int64_t)v->FileTimeVal, out, cap);
+    else wcsncpy_s(out, cap, L"—", _TRUNCATE);
+}
+
+wchar_t *evt_log_properties(const wchar_t *name)
+{
+    WBuf b; wb_init(&b);
+    wchar_t line[1200];
+    swprintf(line, 1200, L"Full name:          %ls\n", name); wb_add(&b, line);
+    EVT_HANDLE cfg = EvtOpenChannelConfig(NULL, name, 0);
+    if (cfg)
+    {
+        EVT_VARIANT *v;
+        static const wchar_t *const Types[] = { L"Administrative", L"Operational", L"Analytic", L"Debug" };
+        if ((v = config_any(cfg, EvtChannelConfigType)) && v->Type == EvtVarTypeUInt32 && v->UInt32Val < 4)
+        { swprintf(line, 1200, L"Type:               %ls\n", Types[v->UInt32Val]); wb_add(&b, line); }
+        xfree(v);
+        if ((v = config_any(cfg, EvtChannelConfigEnabled)) && v->Type == EvtVarTypeBoolean)
+        { swprintf(line, 1200, L"Enabled:            %ls\n", v->BooleanVal ? L"yes" : L"no"); wb_add(&b, line); }
+        xfree(v);
+        if ((v = config_any(cfg, EvtChannelLoggingConfigLogFilePath)) && v->Type == EvtVarTypeString)
+        { swprintf(line, 1200, L"Log path:           %ls\n", v->StringVal); wb_add(&b, line); }
+        xfree(v);
+        if ((v = config_any(cfg, EvtChannelLoggingConfigMaxSize)) && v->Type == EvtVarTypeUInt64)
+        { wchar_t s[64]; size_text(v->UInt64Val, s, 64); swprintf(line, 1200, L"Maximum log size:   %ls\n", s); wb_add(&b, line); }
+        xfree(v);
+        EVT_VARIANT *ret = config_any(cfg, EvtChannelLoggingConfigRetention), *ab = config_any(cfg, EvtChannelLoggingConfigAutoBackup);
+        bool r = ret && ret->Type == EvtVarTypeBoolean && ret->BooleanVal, a = ab && ab->Type == EvtVarTypeBoolean && ab->BooleanVal;
+        swprintf(line, 1200, L"When full:          %ls\n", a ? L"archive the log, do not overwrite events" : r ? L"do not overwrite events (clear it by hand)" : L"overwrite events as needed (oldest first)");
+        wb_add(&b, line);
+        xfree(ret); xfree(ab);
+        if ((v = config_any(cfg, EvtChannelPublishingConfigLevel)) && v->Type == EvtVarTypeUInt32)
+        { swprintf(line, 1200, L"Level logged:       %u\n", v->UInt32Val); wb_add(&b, line); }
+        xfree(v);
+        EvtClose(cfg);
+    }
+    else { wchar_t e[300]; api_error(L"Configuration", e, 300); wb_add(&b, e); wb_addc(&b, '\n'); }
+    EVT_HANDLE log = EvtOpenLog(NULL, name, EvtOpenChannelPath);
+    if (log)
+    {
+        EVT_VARIANT v; DWORD used;
+        wchar_t s[64];
+        if (EvtGetLogInfo(log, EvtLogNumberOfLogRecords, sizeof(v), &v, &used)) { swprintf(line, 1200, L"Events:             %llu\n", (unsigned long long)v.UInt64Val); wb_add(&b, line); }
+        if (EvtGetLogInfo(log, EvtLogOldestRecordNumber, sizeof(v), &v, &used)) { swprintf(line, 1200, L"Oldest record:      %llu\n", (unsigned long long)v.UInt64Val); wb_add(&b, line); }
+        if (EvtGetLogInfo(log, EvtLogFileSize, sizeof(v), &v, &used)) { size_text(v.UInt64Val, s, 64); swprintf(line, 1200, L"Size:               %ls\n", s); wb_add(&b, line); }
+        if (EvtGetLogInfo(log, EvtLogCreationTime, sizeof(v), &v, &used)) { filetime_text(&v, s, 64); swprintf(line, 1200, L"Created:            %ls\n", s); wb_add(&b, line); }
+        if (EvtGetLogInfo(log, EvtLogLastWriteTime, sizeof(v), &v, &used)) { filetime_text(&v, s, 64); swprintf(line, 1200, L"Modified:           %ls\n", s); wb_add(&b, line); }
+        if (EvtGetLogInfo(log, EvtLogFull, sizeof(v), &v, &used)) { swprintf(line, 1200, L"Full:               %ls\n", v.BooleanVal ? L"yes" : L"no"); wb_add(&b, line); }
+        EvtClose(log);
+    }
+    else { wchar_t e[300]; api_error(L"The log", e, 300); wb_add(&b, e); wb_addc(&b, '\n'); }
+    return b.s;
+}
+
+bool evt_clear_log(const wchar_t *name, const wchar_t *backup, wchar_t *err, int errcap)
+{
+    if (EvtClearLog(NULL, name, backup && *backup ? backup : NULL, 0)) return true;
+    api_error(L"Clear log", err, errcap);
+    return false;
+}
+
+bool evt_export_log(const wchar_t *name, const wchar_t *query, const wchar_t *path, wchar_t *err, int errcap)
+{
+    if (EvtExportLog(NULL, name, query && *query ? query : L"*", path, EvtExportLogChannelPath)) return true;
+    api_error(L"Save", err, errcap);
+    return false;
+}

@@ -8,7 +8,7 @@ linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: M2 + M3 (0.4.0)
+## Status: M4 (0.5.0)
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -28,9 +28,17 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
 - **Timeline:** bars, lines, area or a heat map (day of the week by hour); the mouse wheel zooms, Shift+wheel or the
   middle button pans, a double-click shows everything; dragging chooses a time range and the list shows only its
   events (Esc on the timeline clears it); a click on a bar selects its first event; the pointer shows a bar's counts.
+- **Event Viewer's actions (M4):** Filter by this source, Filter by this event ID, Events around this one (every
+  log, ±5 minutes, the event selected); for a log in the tree (right-click, Edit menu or Actions): Properties (type,
+  path, maximum size, what happens when full, events, size, dates), Save All Events As (.evtx), Clear Log (saving it
+  first if you want); Open Saved Log (.evtx: read into the index under Saved Logs, searchable like the others, kept
+  whatever its age) and Remove Saved Log; the events found saved as CSV (UTF-8, opens in Excel) or XML.
 - **Index:** as in M1 (every log with events, kept up to date, saved in `%LOCALAPPDATA%`), plus Rebuild and the
   number of days kept in Settings (1–3650; Last year needs 365). The index file's format is now `QESI0002`: an older
   index is read again once.
+- **Command line (`qes`):** `index <file.qes> [days] [threads]`, `search <file.qes> "<search>" [n]`,
+  `batch <file.qes> tests\searches.txt`, `stats <file.qes>`, `props <log>`, `export <log> <file.evtx>`,
+  `open <file.qes> <file.evtx>`, `channels [--all]`, `latest <log> [n]`, `message|xml <log> <record>`.
 - **Tests:** `build-native.cmd test`: 79 engine tests (now also macros, filters, time ranges, sorting) and 33 setup tests.
 
 ## Plan
@@ -41,7 +49,7 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
 | M1 | The engine: an index of the events (read in the background, kept up to date, saved), the search language, `qes` index / search / batch, tests (0.2.0) |
 | M2 | QuickSearch's window: themes (System, Light, Dark, Gray, Black), shortcuts, filters, bookmarks, history, settings, resize bars, When (done) |
 | M3 | The timeline: zoom, choosing a time range as a filter, bars / lines / area / heat map (0.4.0, done) |
-| M4 | Event Viewer's actions: Event Properties, filter by source / ID, events around this one, save as .evtx / CSV / XML |
+| M4 | Event Viewer's actions: Event Properties, filter by source / ID, events around this one, log properties, clear, save as .evtx, open saved logs, CSV / XML (0.5.0, done) |
 | M5 | Live updates, the user guide, release 1.0 |
 | M6 | Timeline report on demand (PDF, CSV) |
 | M7 | Crash analysis on demand: Windows crash dumps, WER reports and crash events, a probable cause, a report (PDF, CSV) |

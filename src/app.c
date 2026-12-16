@@ -11,6 +11,7 @@
 #include "app.h"
 #include "version.h"
 #include <commctrl.h>
+#include <commdlg.h>
 #include <uxtheme.h>
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -32,9 +33,10 @@ enum {
     CMD_SETTINGS, CMD_SETTINGS2, CMD_REBUILD, CMD_ADMIN, CMD_ADVANCED, CMD_HISTORY, CMD_BACK, CMD_FORWARD, CMD_ADD_BOOKMARK,
     CMD_ORGANIZE_BOOKMARKS, CMD_ADD_FILTER, CMD_ORGANIZE_FILTERS, CMD_PROPERTIES, CMD_SHOW, CMD_ASC, CMD_DESC,
     CMD_CLEAR_RANGE, CMD_ZOOM_RANGE, CMD_RESET_ZOOM,
+    CMD_FILTER_SOURCE, CMD_FILTER_ID, CMD_AROUND, CMD_LOG_PROPS, CMD_CLEAR_LOG, CMD_SAVE_LOG, CMD_OPEN_SAVED, CMD_EXPORT_CSV, CMD_EXPORT_XML, CMD_REMOVE_SAVED,
     CMD_THEME = 1100, CMD_CHART = 1110, CMD_WHEN = 1120, CMD_COLUMN = 1200, CMD_SORT = 1230, CMD_FILTER = 1300, CMD_BOOKMARK = 1500, CMD_LAST = 1999,
 };
-enum { WM_APP_CHANNELS = WM_APP + 1, WM_APP_INDEX, WM_APP_SHOW, WM_APP_QUIT, WM_APP_RESULTS, WM_APP_TRAY };
+enum { WM_APP_CHANNELS = WM_APP + 1, WM_APP_INDEX, WM_APP_SHOW, WM_APP_QUIT, WM_APP_RESULTS, WM_APP_TRAY, WM_APP_SAVED };
 enum { TIMER_POLL = 1, TIMER_COMMIT };
 enum { SPLIT_NONE = -1, SPLIT_LEFT, SPLIT_RIGHT, SPLIT_TIMELINE, SPLIT_DETAIL, SPLIT_COUNT };
 
@@ -64,6 +66,10 @@ static wchar_t index_path[MAX_PATH];
 static Channel *channels; static int nchannels;   // the logs of this computer (the tree)
 static wchar_t **scope; static int nscope; static bool scoped;   // the logs the search looks in (not scoped: every log)
 static wchar_t *scope_log;                        // the log chosen in the tree, when it is one log
+static bool scope_saved;                          // ... and it is a saved log (.evtx) opened
+static wchar_t **saved_names; static int nsaved;  // the saved logs opened ("Saved: name.evtx"), in the tree
+static uint64_t around_rec; static int around_ch = -1;   // Events around this one: the event to select
+static HTREEITEM menu_item;                       // the tree item a context menu is for
 
 // the results: every event found (all), and those of the time range chosen on the timeline (hits)
 static int *all; static int64_t *all_t; static int nall;
@@ -211,10 +217,39 @@ static void fill_tree(void)
         else if (!_wcsnicmp(rest, L"Microsoft-", 10)) { parent = tree_folder(parent, L"Microsoft"); rest += 10; }
         tree_add(tree_folder(parent, rest), slash + 1, i + 1);
     }
+    // the saved logs opened (kept in the index)
+    // the names stay allocated: a search waiting on its thread may hold them (a few bytes each time a log is opened)
+    nsaved = 0;
+    saved_names = NULL;
+    AcquireSRWLockShared(&lock);
+    for (int c = 0; c < store->nch; c++)
+        if (store->ch[c].saved)
+        {
+            saved_names = xrealloc(saved_names, ((size_t)nsaved + 1) * sizeof(wchar_t *));
+            saved_names[nsaved++] = wdup(store_str(store, store->ch[c].name));
+        }
+    ReleaseSRWLockShared(&lock);
+    if (nsaved)
+    {
+        HTREEITEM sv = tree_add(top, L"Saved Logs", 0);
+        for (int k = 0; k < nsaved; k++) tree_add(sv, saved_names[k] + 7, -(k + 1));   // without "Saved: "
+        TreeView_Expand(htree, sv, TVE_EXPAND);
+    }
     TreeView_Expand(htree, top, TVE_EXPAND);
     TreeView_Expand(htree, win, TVE_EXPAND);
     SendMessageW(htree, WM_SETREDRAW, TRUE, 0);
     TreeView_SelectItem(htree, top);
+}
+
+// The log a tree item is (NULL for a folder); *saved: a saved log.
+static const wchar_t *item_log(HTREEITEM item, bool *saved)
+{
+    TVITEMW it = { TVIF_PARAM, item };
+    if (saved) *saved = false;
+    if (!item || !TreeView_GetItem(htree, &it)) return NULL;
+    if (it.lParam > 0 && it.lParam <= nchannels) return channels[it.lParam - 1].name;
+    if (it.lParam < 0 && -it.lParam <= nsaved) { if (saved) *saved = true; return saved_names[-it.lParam - 1]; }
+    return NULL;
 }
 
 static DWORD WINAPI channels_thread(void *p)
@@ -228,12 +263,11 @@ static DWORD WINAPI channels_thread(void *p)
 
 static void collect_scope(HTREEITEM item)
 {
-    TVITEMW it = { TVIF_PARAM, item };
-    TreeView_GetItem(htree, &it);
-    if (it.lParam > 0 && it.lParam <= nchannels)
+    const wchar_t *log = item_log(item, NULL);
+    if (log)
     {
         scope = xrealloc(scope, (size_t)(nscope + 1) * sizeof(wchar_t *));
-        scope[nscope++] = channels[it.lParam - 1].name;
+        scope[nscope++] = (wchar_t *)log;
     }
     for (HTREEITEM c = TreeView_GetChild(htree, item); c; c = TreeView_GetNextSibling(htree, c)) collect_scope(c);
 }
@@ -244,9 +278,7 @@ static void set_scope(HTREEITEM item)
     if (!item || !TreeView_GetParent(htree, item)) return;   // the root: every log
     scoped = true;
     collect_scope(item);
-    TVITEMW it = { TVIF_PARAM, item };
-    TreeView_GetItem(htree, &it);
-    if (it.lParam > 0 && it.lParam <= nchannels) scope_log = channels[it.lParam - 1].name;
+    scope_log = (wchar_t *)item_log(item, &scope_saved);
 }
 
 // ------------------------------------------------------------------ searching (on a thread of its own)
@@ -715,7 +747,11 @@ static const struct { const wchar_t *text; int cmd; } Actions[] = {
     { L"Search syntax", CMD_SYNTAX }, { L"Update the index", CMD_REFRESH },
     { L"Filters", 0 }, { L"Add to filters…", CMD_ADD_FILTER }, { L"Organize filters…", CMD_ORGANIZE_FILTERS },
     { L"Bookmarks", 0 }, { L"Add to bookmarks…", CMD_ADD_BOOKMARK }, { L"Organize bookmarks…", CMD_ORGANIZE_BOOKMARKS },
+    { L"Log", 0 }, { L"Open Saved Log…", CMD_OPEN_SAVED }, { L"Save All Events As…", CMD_SAVE_LOG }, { L"Clear Log…", CMD_CLEAR_LOG },
+    { L"Properties", CMD_LOG_PROPS },
+    { L"Events found", 0 }, { L"Save as CSV…", CMD_EXPORT_CSV }, { L"Save as XML…", CMD_EXPORT_XML },
     { L"Event", 0 }, { L"Event Properties", CMD_PROPERTIES }, { L"Copy", CMD_COPY }, { L"Copy as XML", CMD_COPY_XML },
+    { L"Filter by this source", CMD_FILTER_SOURCE }, { L"Filter by this event ID", CMD_FILTER_ID }, { L"Events around this one", CMD_AROUND },
     { L"Timeline", 0 }, { L"Clear the time range", CMD_CLEAR_RANGE }, { L"Show everything", CMD_RESET_ZOOM },
     { L"QuickEventSearch", 0 }, { L"Settings…", CMD_SETTINGS }, { L"Restart as administrator", CMD_ADMIN }, { L"About", CMD_ABOUT },
 };
@@ -804,6 +840,10 @@ static void build_menu(void)
     HMENU bar = CreateMenu(), file = CreatePopupMenu(), edit = CreatePopupMenu(), view = CreatePopupMenu(), srch = CreatePopupMenu(),
           bm = CreatePopupMenu(), help = CreatePopupMenu(), colsm = CreatePopupMenu(), sortm = CreatePopupMenu(), whenm = CreatePopupMenu(),
           chartm = CreatePopupMenu();
+    item(file, CMD_OPEN_SAVED, L"&Open Saved Log…", false);
+    item(file, CMD_EXPORT_CSV, L"Save the events found as &CSV…", false);
+    item(file, CMD_EXPORT_XML, L"Save the events found as &XML…", false);
+    AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     item(file, CMD_SETTINGS, L"&Settings…\tCtrl+P", false);
     item(file, CMD_REFRESH, L"&Update the index\tF5", false);
     item(file, CMD_REBUILD, L"&Rebuild the index", false);
@@ -814,6 +854,14 @@ static void build_menu(void)
     item(edit, CMD_PROPERTIES, L"Event &Properties\tEnter", false);
     item(edit, CMD_COPY, L"&Copy\tCtrl+C", false);
     item(edit, CMD_COPY_XML, L"Copy as &XML\tCtrl+Shift+C", false);
+    AppendMenuW(edit, MF_SEPARATOR, 0, NULL);
+    item(edit, CMD_FILTER_SOURCE, L"Filter by this &source", false);
+    item(edit, CMD_FILTER_ID, L"Filter by this event &ID", false);
+    item(edit, CMD_AROUND, L"Events &around this one", false);
+    AppendMenuW(edit, MF_SEPARATOR, 0, NULL);
+    item(edit, CMD_LOG_PROPS, L"&Log Properties", false);
+    item(edit, CMD_SAVE_LOG, L"Save All Events in the Log &As…", false);
+    item(edit, CMD_CLEAR_LOG, L"Clea&r Log…", false);
 
     for (int c = COL_FIXED; c < COL_COUNT; c++) item(colsm, CMD_COLUMN + c, column_label(c), S.columns[c]);
     AppendMenuW(view, MF_POPUP, (UINT_PTR)colsm, L"&Columns");
@@ -894,6 +942,12 @@ static void update_menu(HMENU m)
     bool sel = selected_hit() >= 0;
     UINT e = MF_BYCOMMAND | (sel ? MF_ENABLED : MF_GRAYED);
     EnableMenuItem(m, CMD_PROPERTIES, e); EnableMenuItem(m, CMD_COPY, e); EnableMenuItem(m, CMD_COPY_XML, e);
+    EnableMenuItem(m, CMD_FILTER_SOURCE, e); EnableMenuItem(m, CMD_FILTER_ID, e); EnableMenuItem(m, CMD_AROUND, e);
+    bool saved = false;
+    const wchar_t *log = item_log(menu_item ? menu_item : TreeView_GetSelection(htree), &saved);
+    UINT l = MF_BYCOMMAND | (log ? MF_ENABLED : MF_GRAYED), lc = MF_BYCOMMAND | (log && !saved ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(m, CMD_LOG_PROPS, l); EnableMenuItem(m, CMD_SAVE_LOG, lc); EnableMenuItem(m, CMD_CLEAR_LOG, lc);
+    EnableMenuItem(m, CMD_REMOVE_SAVED, MF_BYCOMMAND | (log && saved ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(m, CMD_CLEAR_RANGE, MF_BYCOMMAND | (range_hi ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(m, CMD_ZOOM_RANGE, MF_BYCOMMAND | (range_hi ? MF_ENABLED : MF_GRAYED));
 }
@@ -970,6 +1024,230 @@ static void open_bookmark(int i)
     set_search(b->search ? b->search : L"");
     commit_search();
     build_menu();
+}
+
+// ------------------------------------------------------------------ Event Viewer's actions (M4)
+
+static bool file_dialog(bool save, const wchar_t *filter, const wchar_t *ext, const wchar_t *suggest, wchar_t *out)
+{
+    wcsncpy_s(out, MAX_PATH, suggest ? suggest : L"", _TRUNCATE);
+    for (wchar_t *c = out; *c; c++) if (wcschr(L"\\/:*?\"<>|", *c)) *c = '-';
+    OPENFILENAMEW o = { sizeof(o) };
+    o.hwndOwner = hwnd; o.lpstrFilter = filter; o.lpstrFile = out; o.nMaxFile = MAX_PATH; o.lpstrDefExt = ext;
+    o.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+    return save ? GetSaveFileNameW(&o) != FALSE : GetOpenFileNameW(&o) != FALSE;
+}
+
+static void quoted(WBuf *b, const wchar_t *s)
+{
+    wb_addc(b, '"');
+    for (; *s; s++) { if (*s == '"') wb_addc(b, '"'); wb_addc(b, *s); }
+    wb_addc(b, '"');
+}
+
+static void xml_text(WBuf *b, const wchar_t *s)
+{
+    for (; *s; s++)
+        switch (*s)
+        {
+        case '<': wb_add(b, L"&lt;"); break;
+        case '>': wb_add(b, L"&gt;"); break;
+        case '&': wb_add(b, L"&amp;"); break;
+        case '"': wb_add(b, L"&quot;"); break;
+        default: if (*s >= 0x20 || *s == '\t' || *s == '\n' || *s == '\r') wb_addc(b, *s);   // XML 1.0 allows no other control characters
+        }
+}
+
+static void xml_field(WBuf *b, const wchar_t *tag, const wchar_t *v)
+{
+    wb_add(b, L"    <"); wb_add(b, tag); wb_addc(b, '>'); xml_text(b, v); wb_add(b, L"</"); wb_add(b, tag); wb_add(b, L">\r\n");
+}
+
+static bool write_utf8(const wchar_t *path, const wchar_t *text, wchar_t *err, int errcap)
+{
+    int n = WideCharToMultiByte(CP_UTF8, 0, text, -1, NULL, 0, NULL, NULL);
+    char *u = xmalloc((size_t)n + 3);
+    u[0] = (char)0xEF; u[1] = (char)0xBB; u[2] = (char)0xBF;   // a BOM: Excel then reads UTF-8
+    WideCharToMultiByte(CP_UTF8, 0, text, -1, u + 3, n, NULL, NULL);
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD w = 0;
+    bool ok = f != INVALID_HANDLE_VALUE && WriteFile(f, u, (DWORD)(n - 1 + 3), &w, NULL) && w == (DWORD)(n - 1 + 3);
+    if (!ok) swprintf(err, errcap, L"Could not write %ls (error %lu).", path, GetLastError());
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    xfree(u);
+    return ok;
+}
+
+// The events of the list (in its order) as CSV or XML.
+static void export_results(bool xml)
+{
+    if (!nhits) { status(L"No events to save."); return; }
+    wchar_t path[MAX_PATH];
+    if (!file_dialog(true, xml ? L"XML files (*.xml)\0*.xml\0All files\0*.*\0" : L"CSV files (*.csv)\0*.csv\0All files\0*.*\0",
+                     xml ? L"xml" : L"csv", xml ? L"events.xml" : L"events.csv", path)) return;
+    HCURSOR old = SetCursor(LoadCursorW(NULL, IDC_WAIT));
+    WBuf b; wb_init(&b);
+    if (xml) wb_add(&b, L"<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<Events>\r\n");
+    else wb_add(&b, L"Level,Date and Time,Source,Event ID,Task Category,Log,User,Computer,Process ID,Record,Message,Data\r\n");
+    AcquireSRWLockShared(&lock);
+    for (int k = 0; k < nhits; k++)
+    {
+        int e = hits[k];
+        if (e >= store->n) continue;
+        wchar_t when[32], id[16], pid[16], rec[32];
+        evt_format_time(store->time[e], when, 32);
+        swprintf(id, 16, L"%u", store->id[e]); swprintf(pid, 16, L"%u", store->pid[e]); swprintf(rec, 32, L"%llu", (unsigned long long)store->record[e]);
+        const wchar_t *f[12] = { evt_level_name(store->level[e]), when, store_str(store, store->provider[e]), id, store_str(store, store->task_name[e]),
+                                 log_name(e), store_str(store, store->user[e]), store_str(store, store->computer[e]), pid, rec,
+                                 store_str(store, store->message[e]), store_str(store, store->data[e]) };
+        if (xml)
+        {
+            static const wchar_t *const Tags[12] = { L"Level", L"TimeCreated", L"Provider", L"EventID", L"Task", L"Channel", L"User", L"Computer",
+                                                      L"ProcessID", L"EventRecordID", L"Message", L"Data" };
+            wb_add(&b, L"  <Event>\r\n");
+            for (int c = 0; c < 12; c++) xml_field(&b, Tags[c], f[c]);
+            wb_add(&b, L"  </Event>\r\n");
+        }
+        else
+        {
+            for (int c = 0; c < 12; c++) { if (c) wb_addc(&b, ','); if (c == 3 || c == 8 || c == 9) wb_add(&b, f[c]); else quoted(&b, f[c]); }
+            wb_add(&b, L"\r\n");
+        }
+    }
+    ReleaseSRWLockShared(&lock);
+    if (xml) wb_add(&b, L"</Events>\r\n");
+    wchar_t err[400];
+    if (write_utf8(path, b.s, err, 400)) { wchar_t n[32]; thousands(nhits, n, 32); status(L"%ls events saved in %ls", n, path); }
+    else MessageBoxW(hwnd, err, L"QuickEventSearch", MB_ICONWARNING);
+    wb_free(&b);
+    SetCursor(old);
+}
+
+static void filter_by(bool with_id)
+{
+    int e = selected_hit();
+    if (e < 0) return;
+    WBuf b; wb_init(&b);
+    AcquireSRWLockShared(&lock);
+    wb_add(&b, L"source:"); quoted(&b, store_str(store, store->provider[e]));
+    if (with_id) { wchar_t t[24]; swprintf(t, 24, L" id:%u", store->id[e]); wb_add(&b, t); }
+    ReleaseSRWLockShared(&lock);
+    set_search(b.s);
+    commit_search();
+    wb_free(&b);
+}
+
+// Every event of every log logged within 5 minutes of this one, the event selected.
+static void events_around(void)
+{
+    int e = selected_hit();
+    if (e < 0) return;
+    AcquireSRWLockShared(&lock);
+    int64_t t = store->time[e];
+    around_rec = store->record[e]; around_ch = store->channel[e];
+    ReleaseSRWLockShared(&lock);
+    range_lo = t - 5LL * 60 * 10000000; range_hi = t + 5LL * 60 * 10000000 + 1;
+    timeline_set_range(range_lo, range_hi);
+    if (S.when) { S.when = 0; SendMessageW(hwhen, CB_SETCURSEL, 0, 0); build_menu(); }
+    S.filter = 0; SendMessageW(hfilter, CB_SETCURSEL, 0, 0);
+    HTREEITEM root = TreeView_GetRoot(htree);
+    if (root && TreeView_GetSelection(htree) != root) TreeView_SelectItem(htree, root);   // every log (it searches)
+    set_search(L"");
+}
+
+static void log_properties(void)
+{
+    bool saved;
+    const wchar_t *log = item_log(menu_item ? menu_item : TreeView_GetSelection(htree), &saved);
+    if (!log) { status(L"Choose a log in the tree first."); return; }
+    wchar_t *text;
+    if (saved)
+    {
+        AcquireSRWLockShared(&lock);
+        int c = store_find_channel(store, log), n = 0;
+        for (int i = 0; c >= 0 && i < store->n; i++) n += !store->dead[i] && store->channel[i] == c;
+        ReleaseSRWLockShared(&lock);
+        wchar_t t[400]; swprintf(t, 400, L"Saved log:   %ls\nEvents:      %d\n\nIt was read into the index when it was opened.", log + 7, n);
+        text = wdup(t);
+    }
+    else text = evt_log_properties(log);
+    Theme th = theme_now();
+    wchar_t title[300]; swprintf(title, 300, L"Log Properties - %ls", log);
+    dlg_text(hwnd, &th, title, text);
+    xfree(text);
+}
+
+static void save_log(void)
+{
+    bool saved;
+    const wchar_t *log = item_log(menu_item ? menu_item : TreeView_GetSelection(htree), &saved);
+    if (!log || saved) { status(L"Choose a log of this computer in the tree first."); return; }
+    wchar_t path[MAX_PATH], name[260];
+    swprintf(name, 260, L"%ls.evtx", log);
+    if (!file_dialog(true, L"Event files (*.evtx)\0*.evtx\0", L"evtx", name, path)) return;
+    DeleteFileW(path);   // EvtExportLog does not overwrite
+    wchar_t err[400];
+    if (evt_export_log(log, NULL, path, err, 400)) status(L"%ls saved in %ls", log, path);
+    else MessageBoxW(hwnd, err, L"Save All Events As", MB_ICONWARNING);
+}
+
+static void clear_log(void)
+{
+    bool saved;
+    const wchar_t *log = item_log(menu_item ? menu_item : TreeView_GetSelection(htree), &saved);
+    if (!log || saved) { status(L"Choose a log of this computer in the tree first."); return; }
+    wchar_t q[400]; swprintf(q, 400, L"Do you want to save the contents of %ls before clearing it?\n\nYes: save and clear.  No: clear.  Cancel: nothing.", log);
+    int r = MessageBoxW(hwnd, q, L"Clear Log", MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3);
+    if (r == IDCANCEL) return;
+    wchar_t path[MAX_PATH] = L"", name[260];
+    if (r == IDYES)
+    {
+        swprintf(name, 260, L"%ls.evtx", log);
+        if (!file_dialog(true, L"Event files (*.evtx)\0*.evtx\0", L"evtx", name, path)) return;
+        DeleteFileW(path);
+    }
+    wchar_t err[400];
+    if (evt_clear_log(log, path[0] ? path : NULL, err, 400)) { status(L"%ls was cleared.", log); SetEvent(wake_indexer); }
+    else MessageBoxW(hwnd, err, L"Clear Log", MB_ICONWARNING);
+}
+
+static void remove_saved(void)
+{
+    bool saved;
+    const wchar_t *log = item_log(menu_item ? menu_item : TreeView_GetSelection(htree), &saved);
+    if (!log || !saved) { status(L"Choose a saved log in the tree first."); return; }
+    AcquireSRWLockExclusive(&lock);
+    int c = store_find_channel(store, log);
+    if (c >= 0) { store_remove_channel(store, c, UINT64_MAX); store->ch[c].saved = 0; }
+    ReleaseSRWLockExclusive(&lock);
+    status(L"%ls was removed from the index.", log + 7);
+    fill_tree();
+    save_index();
+}
+
+typedef struct { wchar_t path[MAX_PATH], name[300]; } OpenJob;
+
+static DWORD WINAPI open_saved_thread(void *p)
+{
+    OpenJob *j = p;
+    Collect c = { 0 };
+    c.store = store; c.lock = &lock;
+    wchar_t err[400];
+    int64_t n = collect_file(&c, j->path, j->name, err, 400);
+    if (n >= 0) save_index();
+    PostMessageW(hwnd, WM_APP_SAVED, (WPARAM)n, (LPARAM)j);
+    return 0;
+}
+
+static void open_saved(void)
+{
+    OpenJob *j = xcalloc(1, sizeof(OpenJob));
+    if (!file_dialog(false, L"Event files (*.evtx)\0*.evtx\0All files\0*.*\0", L"evtx", NULL, j->path)) { xfree(j); return; }
+    const wchar_t *base = wcsrchr(j->path, '\\');
+    swprintf(j->name, 300, L"Saved: %ls", base ? base + 1 : j->path);
+    status(L"Reading %ls…", j->path);
+    HANDLE t = CreateThread(NULL, 0, open_saved_thread, j, 0, NULL);
+    if (t) CloseHandle(t); else xfree(j);
 }
 
 static void layout(void);
@@ -1061,6 +1339,16 @@ static void command(int id)
         apply_range(); ListView_SetItemCountEx(hlist, nhits, 0); InvalidateRect(hlist, NULL, TRUE); show_status(); show_detail();
         break;
     case CMD_ZOOM_RANGE: timeline_zoom_to_range(); break;
+    case CMD_FILTER_SOURCE: filter_by(false); break;
+    case CMD_FILTER_ID: filter_by(true); break;
+    case CMD_AROUND: events_around(); break;
+    case CMD_LOG_PROPS: log_properties(); menu_item = NULL; break;
+    case CMD_SAVE_LOG: save_log(); menu_item = NULL; break;
+    case CMD_CLEAR_LOG: clear_log(); menu_item = NULL; break;
+    case CMD_OPEN_SAVED: open_saved(); break;
+    case CMD_REMOVE_SAVED: remove_saved(); menu_item = NULL; break;
+    case CMD_EXPORT_CSV: export_results(false); break;
+    case CMD_EXPORT_XML: export_results(true); break;
     case CMD_RESET_ZOOM: timeline_reset_zoom(); break;
     default:
         if (id >= CMD_THEME && id < CMD_THEME + 5) { S.theme = id - CMD_THEME; save_settings(); apply_theme(); build_menu(); }
@@ -1079,6 +1367,13 @@ static void list_menu(POINT pt)
     item(m, CMD_PROPERTIES, L"Event &Properties\tEnter", false);
     item(m, CMD_COPY, L"&Copy\tCtrl+C", false);
     item(m, CMD_COPY_XML, L"Copy as &XML\tCtrl+Shift+C", false);
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    item(m, CMD_FILTER_SOURCE, L"Filter by this &source", false);
+    item(m, CMD_FILTER_ID, L"Filter by this event &ID", false);
+    item(m, CMD_AROUND, L"Events &around this one (±5 minutes, every log)", false);
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    item(m, CMD_EXPORT_CSV, L"Save the events found as &CSV…", false);
+    item(m, CMD_EXPORT_XML, L"Save the events found as X&ML…", false);
     update_menu(m);
     SetMenuDefaultItem(m, CMD_PROPERTIES, FALSE);
     int id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
@@ -1099,6 +1394,27 @@ static void timeline_menu(POINT pt)
     int id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
     DestroyMenu(m);
     if (id) command(id);
+}
+
+static void tree_menu(void)
+{
+    POINT pt; GetCursorPos(&pt);
+    TVHITTESTINFO hi = { 0 }; hi.pt = pt; ScreenToClient(htree, &hi.pt);
+    HTREEITEM it = TreeView_HitTest(htree, &hi);
+    if (it) TreeView_SelectItem(htree, it);
+    menu_item = it;
+    HMENU m = CreatePopupMenu();
+    item(m, CMD_OPEN_SAVED, L"&Open Saved Log…", false);
+    item(m, CMD_REMOVE_SAVED, L"&Remove Saved Log", false);
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    item(m, CMD_SAVE_LOG, L"&Save All Events As…", false);
+    item(m, CMD_CLEAR_LOG, L"&Clear Log…", false);
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    item(m, CMD_LOG_PROPS, L"&Properties", false);
+    update_menu(m);
+    int id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
+    DestroyMenu(m);
+    if (id) command(id); else menu_item = NULL;
 }
 
 // ------------------------------------------------------------------ layout, with the bars between the panes
@@ -1293,6 +1609,16 @@ static void take_results(Result *r)
         }
     }
     if (!keep && nhits) ListView_EnsureVisible(hlist, 0, FALSE);
+    if (around_ch >= 0)
+    {
+        AcquireSRWLockShared(&lock);
+        int found = -1;
+        for (int i = 0; i < nhits && found < 0; i++) if (hits[i] < store->n && store->record[hits[i]] == around_rec && store->channel[hits[i]] == around_ch) found = i;
+        ReleaseSRWLockShared(&lock);
+        around_ch = -1;
+        if (found >= 0) { ListView_SetItemState(hlist, found, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED); ListView_EnsureVisible(hlist, found, FALSE); }
+        timeline_zoom_to_range();
+    }
     InvalidateRect(hlist, NULL, TRUE);
     show_status();
     show_detail();
@@ -1453,6 +1779,27 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_APP_INDEX: refresh_results(); return 0;
     case WM_APP_RESULTS: take_results((Result *)lp); return 0;
+    case WM_APP_SAVED:
+    {
+        OpenJob *j = (OpenJob *)lp;
+        if ((int64_t)wp < 0) { wchar_t m[600]; swprintf(m, 600, L"Could not read %ls.", j->path); MessageBoxW(h, m, L"Open Saved Log", MB_ICONWARNING); }
+        else
+        {
+            fill_tree();
+            // choose it in the tree
+            for (int k = 0; k < nsaved; k++)
+                if (!wcscmp(saved_names[k], j->name))
+                {
+                    HTREEITEM root = TreeView_GetRoot(htree);
+                    for (HTREEITEM c = TreeView_GetChild(htree, root); c; c = TreeView_GetNextSibling(htree, c))
+                        for (HTREEITEM g = TreeView_GetChild(htree, c); g; g = TreeView_GetNextSibling(htree, g))
+                        { TVITEMW it = { TVIF_PARAM, g }; TreeView_GetItem(htree, &it); if (it.lParam == -(k + 1)) TreeView_SelectItem(htree, g); }
+                }
+            status(L"%lld events read from %ls", (long long)(int64_t)wp, j->path);
+        }
+        xfree(j);
+        return 0;
+    }
     case WM_APP_SHOW: show_window(); return 0;
     case WM_APP_QUIT: DestroyWindow(h); return 0;
     case WM_COMMAND:
@@ -1497,6 +1844,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     {
         NMHDR *n = (NMHDR *)lp;
         if (n->idFrom == IDC_TREE && n->code == TVN_SELCHANGEDW) { set_scope(((NMTREEVIEWW *)lp)->itemNew.hItem); search(); return 0; }
+        if (n->idFrom == IDC_TREE && n->code == NM_RCLICK) { tree_menu(); return 1; }
         if (n->idFrom == IDC_TREE && n->code == NM_CUSTOMDRAW && dark)
         {
             NMTVCUSTOMDRAW *cd = (NMTVCUSTOMDRAW *)lp;

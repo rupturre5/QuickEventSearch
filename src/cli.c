@@ -19,7 +19,8 @@
 static int usage(void)
 {
     fwprintf(stderr, L"usage: qes index <file.qes> [days] [threads] | search <file.qes> <search> [n] | batch <file.qes> <searches.txt>\n"
-                     L"     | stats <file.qes> | channels [--all] | latest <log> [n] | message <log> <record> | xml <log> <record> | version\n");
+                     L"     | stats <file.qes> | channels [--all] | latest <log> [n] | message <log> <record> | xml <log> <record> | version\n"
+                     L"     | props <log> | export <log> <file.evtx> | open <file.qes> <file.evtx>\n");
     return 2;
 }
 
@@ -206,6 +207,32 @@ int wmain(int argc, wchar_t **argv)
         wprintf(L"%ls\n", s);
         xfree(s);
         return 0;
+    }
+    if (!wcscmp(cmd, L"props") && argc >= 3) { wchar_t *t = evt_log_properties(argv[2]); wprintf(L"%ls", t); xfree(t); return 0; }
+    if (!wcscmp(cmd, L"export") && argc >= 4)
+    {
+        wchar_t err[400];
+        DeleteFileW(argv[3]);
+        if (!evt_export_log(argv[2], NULL, argv[3], err, 400)) { fwprintf(stderr, L"%ls\n", err); return 1; }
+        wprintf(L"saved %ls\n", argv[3]);
+        return 0;
+    }
+    if (!wcscmp(cmd, L"open") && argc >= 4)
+    {
+        // a saved log into an index (made if missing)
+        wchar_t err[400];
+        Store *s = GetFileAttributesW(argv[2]) != INVALID_FILE_ATTRIBUTES ? store_load(argv[2], err, 400) : store_new();
+        if (!s) { fwprintf(stderr, L"%ls\n", err); return 1; }
+        Collect c = { 0 };
+        c.store = s;
+        const wchar_t *base = wcsrchr(argv[3], '\\');
+        wchar_t name[300]; swprintf(name, 300, L"Saved: %ls", base ? base + 1 : argv[3]);
+        int64_t n = collect_file(&c, argv[3], name, err, 400);
+        if (n < 0) { fwprintf(stderr, L"%ls\n", err); store_free(s); return 1; }
+        int r = store_save(s, argv[2], err, 400);
+        wprintf(L"%lld events read as \"%ls\"; the index holds %d events\n", (long long)n, name, store_live(s));
+        store_free(s);
+        return r ? 1 : 0;
     }
     return usage();
 }

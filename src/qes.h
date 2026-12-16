@@ -88,6 +88,11 @@ wchar_t *evt_message(const wchar_t *channel, uint64_t record);
 wchar_t *evt_xml(const wchar_t *channel, uint64_t record);
 const wchar_t *evt_level_name(int level);   // "Error", "Warning", ...
 void evt_format_time(int64_t filetime, wchar_t *out, int cap);   // local time, "2026-12-16 09:12:05"
+wchar_t *evt_log_properties(const wchar_t *name);   // a log's configuration and size, as text (lines)
+// Clears a log (backup: a .evtx path to save it to first, or NULL). Administrator rights for most logs.
+bool evt_clear_log(const wchar_t *name, const wchar_t *backup, wchar_t *err, int errcap);
+// Saves a log's events (query: an XPath query, NULL for all) as an .evtx file.
+bool evt_export_log(const wchar_t *name, const wchar_t *query, const wchar_t *path, wchar_t *err, int errcap);
 
 // ------------------------------------------------------------------ numbers and dates in searches (ranges.c)
 
