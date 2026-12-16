@@ -495,6 +495,8 @@ static void show_status(void)
     status(L"%ls events found in %.0f ms%ls%ls  ·  %ls events in %ls logs indexed%ls", found, search_ms, fl, rng, total, logs, idx);
 }
 
+static void prop_retitle(void);
+
 // The events of the time range chosen (all of them when none).
 static void apply_range(void)
 {
@@ -502,6 +504,7 @@ static void apply_range(void)
     hits = xmalloc((size_t)(nall ? nall : 1) * sizeof(int));
     nhits = 0;
     for (int i = 0; i < nall; i++) if (!range_hi || (all_t[i] >= range_lo && all_t[i] < range_hi)) hits[nhits++] = all[i];
+    prop_retitle();
 }
 
 // ------------------------------------------------------------------ the selected event
@@ -614,6 +617,18 @@ static bool get_event(int k, wchar_t **title, wchar_t **text, wchar_t **xml)
     *text = event_text(hits[k]);
     *xml = event_xml(hits[k]);
     return true;
+}
+
+// The results changed under an open Event Properties: its "k of N" follows the event it shows.
+static void prop_retitle(void)
+{
+    if (prop_event < 0) return;
+    int now = -1;
+    for (int i = 0; i < nhits && now < 0; i++) if (hits[i] == prop_event) now = i;
+    wchar_t t[120];
+    if (now >= 0) swprintf(t, 120, L"Event Properties  (%d of %d)", now + 1, nhits);
+    else swprintf(t, 120, L"Event Properties  (not in the %d results now)", nhits);
+    if (!dlg_event_retitle(t)) prop_event = -1;   // closed: stop following
 }
 
 static void properties(void)
@@ -1146,9 +1161,12 @@ static void tray_add(void)
     Shell_NotifyIconW(NIM_ADD, &tray);
 }
 
+static bool maximize_when_shown;   // started hidden while the window was saved maximized
+
 static void show_window(void)
 {
-    ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+    if (maximize_when_shown) { maximize_when_shown = false; ShowWindow(hwnd, SW_SHOWMAXIMIZED); }
+    else ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
     SetForegroundWindow(hwnd);
     SetFocus(hsearch);
 }
@@ -2841,7 +2859,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         GetWindowPlacement(h, &wpl);
         RECT r = wpl.rcNormalPosition;
         S.win_x = r.left; S.win_y = r.top; S.win_w = r.right - r.left; S.win_h = r.bottom - r.top;
-        S.maximized = wpl.showCmd == SW_SHOWMAXIMIZED;
+        S.maximized = wpl.showCmd == SW_SHOWMAXIMIZED || maximize_when_shown;   // never shown: keep what was saved
         save_settings();
         Shell_NotifyIconW(NIM_DELETE, &tray);
         UnregisterHotKey(h, HOTKEY_ID);
@@ -2976,6 +2994,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show)
     HACCEL accel = make_accelerators();
     HANDLE exit_event = CreateEventW(NULL, FALSE, FALSE, EXIT_EVENT);
     if (exit_event) { HANDLE t = CreateThread(NULL, 0, exit_watch, exit_event, 0, NULL); if (t) CloseHandle(t); }
+    if (hidden) maximize_when_shown = S.maximized;
     if (!hidden)
     {
         ShowWindow(hwnd, S.maximized ? SW_SHOWMAXIMIZED : show == SW_SHOWMINNOACTIVE ? SW_SHOWNORMAL : show);

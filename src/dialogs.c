@@ -1207,6 +1207,15 @@ static LRESULT CALLBACK dark_tabs(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_P
     return DefSubclassProc(h, msg, wp, lp);
 }
 
+static bool e_open;
+
+bool dlg_event_retitle(const wchar_t *title)
+{
+    if (!e_open || !dlg) return false;
+    SetWindowTextW(dlg, title);
+    return true;
+}
+
 void dlg_event(HWND owner, const Theme *t, int k, EventGetter get)
 {
     th = t; e_get = get; e_text = e_xml = NULL;
@@ -1223,8 +1232,9 @@ void dlg_event(HWND owner, const Theme *t, int k, EventGetter get)
     button(L"Close", 620, 500, 90, IDCANCEL);
     on_command = e_command; on_notify = e_notify;
     if (!e_load(k)) { DestroyWindow(dlg); dlg = NULL; DeleteObject(bold_font); DeleteObject(mono_font); return; }
-    step_keys = true;
+    step_keys = true; e_open = true;
     run_modal(owner, text);
+    e_open = false;
     xfree(e_text); xfree(e_xml); e_text = e_xml = NULL;
 }
 
