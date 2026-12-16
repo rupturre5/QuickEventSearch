@@ -68,7 +68,7 @@ search, or choosing a filter, goes back to Events.</td></tr>
 <tr><td>Event list</td><td>Level, Date and Time, Source, Event ID, Task Category, Log, and optional columns. Click a
 header to sort.</td></tr>
 <tr><td>General / Details</td><td>The selected event: a summary and its message, or its XML.</td></tr>
-<tr><td>Actions (right)</td><td>One click runs an action, grouped as in Event Viewer.</td></tr>
+<tr><td>Actions (right)</td><td>One click runs an action, grouped as in Event Viewer. With the keyboard the arrow keys only move; Enter or Space runs the action reached.</td></tr>
 <tr><td>Status bar</td><td>Events found and the search time, the filter, the time range, the index and live updates.</td></tr>
 </table>
 <p>The search row (the arrows, the search box, the filter and When) has one height, and its edges line up with the
@@ -268,7 +268,7 @@ every core of the processor, each text once per search; a wildcard first looks f
 (<code>fail</code> in <code>fail(ed|ure)</code>; <code>failed</code> or <code>failure</code> in
 <code>failed|failure</code>); one with no fixed part of two letters or more (<code>\d+</code>, <code>x|error</code>)
 is tried on every text and is slower. A pattern that would take too long on every event (a repeat inside a repeat,
-such as <code>(.*)*x</code>) is stopped after a few seconds: the status bar says so in red and the results are
+such as <code>(.*)*x</code>) is stopped after a few seconds (about ten at most, on a large index): the status bar says so in red and the results are
 incomplete. Narrowing with a field or the log tree first makes any search quicker.</p>
 
 <h2>11. Command line (qes)</h2>

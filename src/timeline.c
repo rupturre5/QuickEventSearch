@@ -359,7 +359,10 @@ static void paint(HDC dc, RECT rc)
         else if (s >= 3600) swprintf(step, 32, L"%lld hour%ls", s / 3600, s >= 7200 ? L"s" : L"");
         else if (s >= 60) swprintf(step, 32, L"%lld min", s / 60);
         else swprintf(step, 32, L"%lld s", s);
-        swprintf(info, 200, L"max %d a bar  ·  a bar: %ls", T.top, step);
+        bool any = false;   // the bars in view: an empty stretch says so, not "max 1"
+        for (int b = 0; b < T.nb && !any; b++) any = T.counts[b][0] + T.counts[b][1] + T.counts[b][2] > 0;
+        if (any) swprintf(info, 200, L"max %d a bar  ·  a bar: %ls", T.top, step);
+        else swprintf(info, 200, L"no events in this stretch  ·  a bar: %ls", step);
     }
     RECT ir = { p.left, 0, p.right, p.top };
     DrawTextW(dc, info, -1, &ir, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
@@ -528,7 +531,12 @@ static LRESULT CALLBACK timeline_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             }
         }
         if (T.picking) { T.pick_x2 = x; InvalidateRect(h, NULL, FALSE); }
-        if (T.dragging) { T.drag_x2 = x; InvalidateRect(h, NULL, FALSE); }
+        if (T.dragging)
+        {
+            RECT p = plot_rect();   // the range stays on the chart, however far the pointer goes
+            T.drag_x2 = x < p.left ? p.left : x > p.right ? p.right : x;
+            InvalidateRect(h, NULL, FALSE);
+        }
         else if (T.panning)
         {
             RECT p = plot_rect();
@@ -563,6 +571,8 @@ static LRESULT CALLBACK timeline_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         ReleaseCapture();
         RECT p = plot_rect();
         int a = T.drag_x < T.drag_x2 ? T.drag_x : T.drag_x2, b = T.drag_x < T.drag_x2 ? T.drag_x2 : T.drag_x;
+        if (a < p.left) a = p.left;
+        if (b > p.right) b = p.right;
         POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
         if (b - a >= D(4))
         {

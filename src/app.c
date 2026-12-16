@@ -453,6 +453,14 @@ static const wchar_t *log_name(int i) { return store_str(store, store->ch[store-
 
 static int nghits_shown(void);
 
+// A one-off answer to a command, kept a few seconds in the status bar (live updates would hide it at once).
+static void tell(const wchar_t *text)
+{
+    wcscpy_s(notice, 200, text);
+    notice_until = GetTickCount64() + 6000;
+    status(L"%ls", notice);
+}
+
 static void show_status(void)
 {
     if (view_mode == 2) { status(L"Error codes: %d of %d.", nghits_shown(), err_count()); return; }   // the glossary's own count
@@ -1261,7 +1269,7 @@ bool write_utf8(const wchar_t *path, const wchar_t *text, wchar_t *err, int errc
 // The events of the list (in its order) as CSV or XML.
 static void export_results(bool xml)
 {
-    if (!nhits) { status(L"No events to save."); return; }
+    if (!nhits) { tell(L"No events to save."); return; }
     wchar_t path[MAX_PATH];
     if (!file_dialog(true, xml ? L"XML files (*.xml)\0*.xml\0All files\0*.*\0" : L"CSV files (*.csv)\0*.csv\0All files\0*.*\0",
                      xml ? L"xml" : L"csv", xml ? L"events.xml" : L"events.csv", path)) return;
@@ -1361,7 +1369,7 @@ static void log_properties(void)
 {
     bool saved;
     const wchar_t *log = item_log(menu_item ? menu_item : TreeView_GetSelection(htree), &saved);
-    if (!log) { status(L"Choose a log in the tree first."); return; }
+    if (!log) { tell(L"Choose a log in the tree first."); return; }
     wchar_t *text;
     if (saved)
     {
@@ -1383,7 +1391,7 @@ static void save_log(void)
 {
     bool saved;
     const wchar_t *log = item_log(menu_item ? menu_item : TreeView_GetSelection(htree), &saved);
-    if (!log || saved) { status(L"Choose a log of this computer in the tree first."); return; }
+    if (!log || saved) { tell(L"Choose a log of this computer in the tree first."); return; }
     wchar_t path[MAX_PATH], name[260];
     swprintf(name, 260, L"%ls.evtx", log);
     if (!file_dialog(true, L"Event files (*.evtx)\0*.evtx\0", L"evtx", name, path)) return;
@@ -1397,7 +1405,7 @@ static void clear_log(void)
 {
     bool saved;
     const wchar_t *log = item_log(menu_item ? menu_item : TreeView_GetSelection(htree), &saved);
-    if (!log || saved) { status(L"Choose a log of this computer in the tree first."); return; }
+    if (!log || saved) { tell(L"Choose a log of this computer in the tree first."); return; }
     wchar_t q[400]; swprintf(q, 400, L"Do you want to save the contents of %ls before clearing it?\n\nYes: save and clear.  No: clear.  Cancel: nothing.", log);
     int r = MessageBoxW(hwnd, q, L"Clear Log", MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3);
     if (r == IDCANCEL) return;
@@ -2377,7 +2385,7 @@ static void create_children(void)
     ListView_SetImageList(hlist, level_icons(), LVSIL_SMALL);
     htabs = child(TABS_CLASS, L"", 0, 0, IDC_TABS);
     hdetail = child(L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, WS_EX_CLIENTEDGE, IDC_DETAIL);
-    hactions = child(L"LISTBOX", L"", WS_VSCROLL | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT, WS_EX_CLIENTEDGE, IDC_ACTIONS);
+    hactions = child(L"LISTBOX", L"", WS_VSCROLL | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | LBS_WANTKEYBOARDINPUT, WS_EX_CLIENTEDGE, IDC_ACTIONS);
     // the CrashForensics tab (hidden until chosen)
     hcsum = child(L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY, WS_EX_CLIENTEDGE, IDC_CSUM);
     hclist = child(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL, WS_EX_CLIENTEDGE, IDC_CLIST);
@@ -2539,11 +2547,26 @@ static LRESULT CALLBACK search_proc(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_P
     return DefSubclassProc(h, msg, w, l);
 }
 
+// The Actions pane's selected item runs (a click, or Enter / Space on the item the arrow keys reached).
+static void run_action(void)
+{
+    int i = (int)SendMessageW(hactions, LB_GETCURSEL, 0, 0);
+    int a = i >= 0 ? (int)SendMessageW(hactions, LB_GETITEMDATA, (WPARAM)i, 0) : -1;
+    SendMessageW(hactions, LB_SETCURSEL, (WPARAM)-1, 0);
+    // run after the list has finished with the click or the key (a command that moves the focus keeps it)
+    if (a >= 0 && a < NACTIONS && Actions[a].cmd) PostMessageW(hwnd, WM_COMMAND, MAKEWPARAM(Actions[a].cmd, 0), 0);
+}
+
 static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == taskbar_created && taskbar_created) { tray_add(); return 0; }
     switch (msg)
     {
+    case WM_VKEYTOITEM:
+        // the Actions pane: the arrow keys only move; Enter or Space runs the item reached (on purpose, never by passing over it)
+        if ((HWND)lp == hactions && (LOWORD(wp) == VK_RETURN || LOWORD(wp) == VK_SPACE))
+        { if (SendMessageW(hactions, LB_GETCURSEL, 0, 0) >= 0) run_action(); return -2; }
+        return -1;
     case WM_CREATE:
         hwnd = h;
         dpi = (int)GetDpiForWindow(h);
@@ -2767,6 +2790,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             if (k >= 0 && k < 6) command(CMD_WHEN + k);
             return 0;
         }
+        if (id == IDC_ACTIONS && code == LBN_KILLFOCUS) { SendMessageW(hactions, LB_SETCURSEL, (WPARAM)-1, 0); return 0; }   // a click later always changes it
         if (id == IDC_ACTIONS && code == LBN_SELCHANGE && GetKeyState(VK_LBUTTON) >= 0)
         {
             // the keyboard moved the selection: nothing runs (Clear Log or Restart as administrator must not run
@@ -2775,10 +2799,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (id == IDC_ACTIONS && code == LBN_SELCHANGE)
         {
-            int i = (int)SendMessageW(hactions, LB_GETCURSEL, 0, 0);
-            int a = i >= 0 ? (int)SendMessageW(hactions, LB_GETITEMDATA, (WPARAM)i, 0) : -1;
-            SendMessageW(hactions, LB_SETCURSEL, (WPARAM)-1, 0);
-            if (a >= 0 && a < NACTIONS && Actions[a].cmd) command(Actions[a].cmd);
+            run_action();
             return 0;
         }
         if (id == IDCANCEL)   // Esc
@@ -3003,8 +3024,10 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show)
     MSG m;
     while (GetMessageW(&m, NULL, 0, 0) > 0)
     {
-        if (accel && TranslateAcceleratorW(hwnd, accel, &m)) continue;
-        if (!IsDialogMessageW(hwnd, &m)) { TranslateMessage(&m); DispatchMessageW(&m); }
+        // Enter / Space in the Actions pane go to it (it runs the item reached), not to the dialog keys' default button
+        bool to_actions = m.hwnd == hactions && m.message == WM_KEYDOWN && (m.wParam == VK_RETURN || m.wParam == VK_SPACE);
+        if (!to_actions && accel && TranslateAcceleratorW(hwnd, accel, &m)) continue;
+        if (to_actions || !IsDialogMessageW(hwnd, &m)) { TranslateMessage(&m); DispatchMessageW(&m); }
     }
     // stop the indexer (it stops between events) and keep what it read
     InterlockedExchange(&stop_indexing, 1);
