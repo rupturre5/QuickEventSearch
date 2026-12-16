@@ -8,7 +8,7 @@ linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.2.0
+## Status: 1.3.0
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -40,6 +40,10 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   Sources: the indexed events, Windows Error Reporting's Report.wer files, crash dumps (the kernel dump header; Windows'
   dbgeng.dll for modules and stacks, no symbols, no network) and Microsoft's bug check code reference. Built from
   public formats and documentation only. `qes crash <file.qes> [file.dmp]` prints the analysis.
+- **Themes:** System, Light, Dark, Gray, Black and 28 more (View > Theme > More light / dark themes, or Settings):
+  `src\themes.h`, the palettes of `themes.rs` (colour values of the gedit style schemes at
+  https://github.com/mig/gedit-themes). An extra theme colours the window, menus bar, list (its selected row too),
+  tree, timeline, panes and dialogs.
 - **Panes:** the arrows at both ends of the search row hide or show the log tree and the Actions pane
   (View menu, Ctrl+Alt+Left / Right).
 - **Timeline report (M6):** right-click the timeline (or View > Timeline, or Actions): a PDF (the chart, the busiest

@@ -1,6 +1,26 @@
 // Settings (settings.json) and search history (history.json), in data_dir(). The keys this app knows are written;
 // every other key in the file is kept. QuickSearchN's settings.c, adapted: no drives or folders, the event filters.
 #include "app.h"
+#include "themes.h"
+
+// The themes: the five of the app, then the extra ones (themes.h).
+static const wchar_t *const BaseThemes[] = { L"System", L"Light", L"Dark", L"Gray", L"Black" };
+int theme_count(void) { return 5 + NEXTRA_THEMES; }
+const wchar_t *theme_name(int k) { return k < 5 ? BaseThemes[k < 0 ? 0 : k] : k - 5 < NEXTRA_THEMES ? ExtraThemes[k - 5].name : L""; }
+bool theme_is_dark(int k) { return k >= 5 && k - 5 < NEXTRA_THEMES && ExtraThemes[k - 5].dark; }
+
+// An extra theme's colours (k: the theme's number, 5 and up): false for the app's own themes.
+bool theme_colors(int k, ThemeColors *c)
+{
+    if (k < 5 || k - 5 >= NEXTRA_THEMES) return false;
+    const ExtraTheme *x = &ExtraThemes[k - 5];
+#define C(v) RGB(((v) >> 16) & 255, ((v) >> 8) & 255, (v) & 255)
+    c->dark = x->dark; c->bg = C(x->bg); c->surface = C(x->surface); c->surface_2 = C(x->surface_2); c->border = C(x->border);
+    c->text = C(x->text); c->muted = C(x->muted); c->accent = C(x->accent); c->hover = C(x->hover);
+    c->row_sel = C(x->row_sel); c->row_sel_text = C(x->row_sel_text); c->danger = C(x->danger); c->warn = C(x->warn);
+#undef C
+    return true;
+}
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -119,7 +139,7 @@ void settings_load(AppSettings *s)
     wchar_t path[MAX_PATH]; file_path(L"settings.json", path);
     JVal *o = json_read_file(path);
     s->theme = (int)jnum(o, L"Theme", 0);
-    if (s->theme < 0 || s->theme > 4) s->theme = 0;
+    if (s->theme < 0 || s->theme >= theme_count()) s->theme = 0;
     s->options = read_opts(jget(o, L"Options"));
     s->sort = column_from(jstr(o, L"Sort", L"Time"));
     if (s->sort < 0) s->sort = COL_TIME;

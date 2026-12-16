@@ -34,7 +34,7 @@ typedef struct { wchar_t *name, *search, *macro; SearchOptions opts; } Filter;
 typedef struct { wchar_t *name, *search, *filter; int sort; bool desc; } Bookmark;
 
 typedef struct {
-    int theme;                              // 0 system, 1 light, 2 dark, 3 gray, 4 black
+    int theme;                              // 0 system, 1 light, 2 dark, 3 gray, 4 black, 5+: the extra themes (themes.h)
     SearchOptions options;                  // the Search menu
     Filter *filters; int nfilters; int filter;
     Bookmark *bookmarks; int nbookmarks;
@@ -139,3 +139,10 @@ bool write_utf8(const wchar_t *path, const wchar_t *text, wchar_t *err, int errc
 typedef struct { const Store *store; const int *hits; int nhits; const wchar_t *search, *filter, *when, *range; } ReportInfo;
 bool report_timeline(const ReportInfo *ri, const wchar_t *path, bool pdf, wchar_t *err, int errcap);   // the store read-locked
 bool report_crash(const CrashReport *r, const wchar_t *path, bool pdf, wchar_t *err, int errcap);
+
+// The themes (settings.c): the app's five, then the extra ones of themes.h.
+typedef struct { bool dark; COLORREF bg, surface, surface_2, border, text, muted, accent, hover, row_sel, row_sel_text, danger, warn; } ThemeColors;
+int theme_count(void);
+const wchar_t *theme_name(int k);
+bool theme_is_dark(int k);
+bool theme_colors(int k, ThemeColors *c);

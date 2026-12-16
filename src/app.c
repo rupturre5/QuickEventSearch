@@ -35,7 +35,7 @@ enum {
     CMD_ORGANIZE_BOOKMARKS, CMD_ADD_FILTER, CMD_ORGANIZE_FILTERS, CMD_PROPERTIES, CMD_SHOW, CMD_ASC, CMD_DESC,
     CMD_CLEAR_RANGE, CMD_ZOOM_RANGE, CMD_RESET_ZOOM,
     CMD_FILTER_SOURCE, CMD_FILTER_ID, CMD_AROUND, CMD_LOG_PROPS, CMD_CLEAR_LOG, CMD_SAVE_LOG, CMD_OPEN_SAVED, CMD_EXPORT_CSV, CMD_EXPORT_XML, CMD_REMOVE_SAVED, CMD_GUIDE, CMD_REPORT, CMD_CRASH, CMD_CRASH_DUMP, CMD_TOGGLE_LEFT, CMD_TOGGLE_RIGHT,
-    CMD_THEME = 1100, CMD_CHART = 1110, CMD_WHEN = 1120, CMD_COLUMN = 1200, CMD_SORT = 1230, CMD_FILTER = 1300, CMD_BOOKMARK = 1500, CMD_LAST = 1999,
+    CMD_THEME = 1900, CMD_CHART = 1110, CMD_WHEN = 1120, CMD_COLUMN = 1200, CMD_SORT = 1230, CMD_FILTER = 1300, CMD_BOOKMARK = 1500, CMD_LAST = 1999,
 };
 enum { WM_APP_CHANNELS = WM_APP + 1, WM_APP_INDEX, WM_APP_SHOW, WM_APP_QUIT, WM_APP_RESULTS, WM_APP_TRAY, WM_APP_SAVED, WM_APP_CRASH };
 enum { TIMER_POLL = 1, TIMER_COMMIT };
@@ -54,6 +54,7 @@ static UINT taskbar_created;
 // theme
 static bool dark;
 static COLORREF fg, bg, edit_bg, dim, hot_bg, line_color, accent;
+static bool extra_theme; static COLORREF row_sel, row_sel_text, surface_2;   // an extra theme (themes.h): its selection and band colours
 static HBRUSH bg_brush, edit_brush;
 
 // the index, shared with the indexer thread
@@ -627,7 +628,7 @@ static void dark_menus(bool on)
 
 static bool draw_menu_bar(UINT msg, LPARAM l)
 {
-    if (!dark) return false;
+    if (!dark && !extra_theme) return false;
     if (msg == WM_UAHDRAWMENU)
     {
         UAHMENU *um = (UAHMENU *)l;
@@ -684,7 +685,7 @@ static LRESULT CALLBACK header_text(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_P
 
 static void timeline_theme(void)
 {
-    TimelineStyle st = { font, dpi, S.chart, edit_bg, dark ? RGB(GetRValue(edit_bg) + 10, GetGValue(edit_bg) + 10, GetBValue(edit_bg) + 10) : RGB(238, 241, 246),
+    TimelineStyle st = { font, dpi, S.chart, edit_bg, extra_theme ? surface_2 : dark ? RGB(GetRValue(edit_bg) + 10, GetGValue(edit_bg) + 10, GetBValue(edit_bg) + 10) : RGB(238, 241, 246),
                          fg, dim, line_color, accent };
     timeline_style(&st);
 }
@@ -705,6 +706,13 @@ static void apply_theme(void)
     {
         fg = RGB(255, 242, 176); bg = RGB(0, 0, 0); edit_bg = RGB(22, 22, 22); dim = RGB(200, 186, 122);
         hot_bg = RGB(44, 44, 44); line_color = RGB(60, 60, 60); accent = RGB(255, 200, 60);
+    }
+    ThemeColors tc;
+    extra_theme = theme_colors(S.theme, &tc);
+    if (extra_theme)
+    {
+        dark = tc.dark; fg = tc.text; bg = tc.bg; edit_bg = tc.surface; dim = tc.muted; hot_bg = tc.hover;
+        line_color = tc.border; accent = tc.accent; row_sel = tc.row_sel; row_sel_text = tc.row_sel_text; surface_2 = tc.surface_2;
     }
     if (bg_brush) DeleteObject(bg_brush);
     if (edit_brush) DeleteObject(edit_brush);
@@ -924,8 +932,15 @@ static void build_menu(void)
     item(view, CMD_TOGGLE_LEFT, L"Log &tree\tCtrl+Alt+Left", !S.hide_left);
     item(view, CMD_TOGGLE_RIGHT, L"&Actions pane\tCtrl+Alt+Right", !S.hide_right);
     AppendMenuW(view, MF_SEPARATOR, 0, NULL);
-    static const wchar_t *const Themes[] = { L"System theme", L"Light", L"Dark", L"Gray", L"Black" };
-    for (int k = 0; k < 5; k++) item(view, CMD_THEME + k, Themes[k], S.theme == k);
+    // Theme: the app's five, then the extra themes, light and dark apart
+    HMENU themem = CreatePopupMenu(), lightm = CreatePopupMenu(), darkm = CreatePopupMenu();
+    static const wchar_t *const Themes[] = { L"&System theme", L"&Light", L"&Dark", L"&Gray", L"&Black" };
+    for (int k = 0; k < 5; k++) item(themem, CMD_THEME + k, Themes[k], S.theme == k);
+    for (int k = 5; k < theme_count(); k++) item(theme_is_dark(k) ? darkm : lightm, CMD_THEME + k, theme_name(k), S.theme == k);
+    AppendMenuW(themem, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(themem, MF_POPUP, (UINT_PTR)lightm, L"More &light themes");
+    AppendMenuW(themem, MF_POPUP, (UINT_PTR)darkm, L"More da&rk themes");
+    AppendMenuW(view, MF_POPUP, (UINT_PTR)themem, L"T&heme");
 
     item(srch, CMD_FIND, L"&Find…\tCtrl+F", false);
     AppendMenuW(srch, MF_SEPARATOR, 0, NULL);
@@ -1493,7 +1508,7 @@ static void command(int id)
     case CMD_EXPORT_XML: export_results(true); break;
     case CMD_RESET_ZOOM: timeline_reset_zoom(); break;
     default:
-        if (id >= CMD_THEME && id < CMD_THEME + 5) { S.theme = id - CMD_THEME; save_settings(); apply_theme(); build_menu(); }
+        if (id >= CMD_THEME && id < CMD_THEME + theme_count()) { S.theme = id - CMD_THEME; save_settings(); apply_theme(); build_menu(); }
         else if (id >= CMD_CHART && id < CMD_CHART + 4) { S.chart = id - CMD_CHART; save_settings(); timeline_theme(); build_menu(); }
         else if (id >= CMD_WHEN && id < CMD_WHEN + 6) { S.when = id - CMD_WHEN; SendMessageW(hwhen, CB_SETCURSEL, (WPARAM)S.when, 0); save_settings(); build_menu(); search(); }
         else if (id >= CMD_COLUMN && id < CMD_COLUMN + COL_COUNT) { int c = id - CMD_COLUMN; if (c >= COL_FIXED) { S.columns[c] = !S.columns[c]; build_columns(); save_settings(); build_menu(); InvalidateRect(hlist, NULL, TRUE); } }
@@ -2022,7 +2037,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         NMHDR *n = (NMHDR *)lp;
         if (n->idFrom == IDC_TREE && n->code == TVN_SELCHANGEDW) { set_scope(((NMTREEVIEWW *)lp)->itemNew.hItem); search(); return 0; }
         if (n->idFrom == IDC_TREE && n->code == NM_RCLICK) { tree_menu(); return 1; }
-        if (n->idFrom == IDC_TREE && n->code == NM_CUSTOMDRAW && dark)
+        if (n->idFrom == IDC_TREE && n->code == NM_CUSTOMDRAW && (dark || extra_theme))
         {
             NMTVCUSTOMDRAW *cd = (NMTVCUSTOMDRAW *)lp;
             if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
@@ -2045,7 +2060,18 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             {
                 NMLVCUSTOMDRAW *cd = (NMLVCUSTOMDRAW *)lp;
                 if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
-                if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) { cd->clrText = fg; return CDRF_DODEFAULT; }
+                if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT)
+                {
+                    cd->clrText = fg;
+                    // an extra theme: the selected row in the theme's selection colours (not the system's)
+                    if (extra_theme && ListView_GetItemState(hlist, (int)cd->nmcd.dwItemSpec, LVIS_SELECTED))
+                    {
+                        cd->clrText = row_sel_text; cd->clrTextBk = row_sel;
+                        cd->nmcd.uItemState &= ~(UINT)(CDIS_SELECTED | CDIS_FOCUS);
+                        return CDRF_NEWFONT;
+                    }
+                    return CDRF_DODEFAULT;
+                }
                 return CDRF_DODEFAULT;
             }
             }

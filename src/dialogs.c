@@ -973,7 +973,6 @@ static AppSettings *ss;
 static int s_action;
 static bool s_saved;
 
-static const wchar_t *const Themes[] = { L"System", L"Light", L"Dark", L"Gray", L"Black" };
 
 static void s_command(int id, int code)
 {
@@ -1006,7 +1005,9 @@ bool dlg_settings(HWND owner, const Theme *t, AppSettings *s, const wchar_t *ind
     open_window(owner, L"Settings", 560, 470);
     int x = 12, ex = 190;
     bold_label(L"General", x, 10, 300);
-    label(L"Theme:", x, 38, 170); combo(ex, 34, 160, ID_THEME, Themes, 5);
+    const wchar_t *names[64]; int nt = theme_count() < 64 ? theme_count() : 64;
+    for (int k = 0; k < nt; k++) names[k] = theme_name(k);
+    label(L"Theme:", x, 38, 170); combo(ex, 34, 200, ID_THEME, names, nt);
     SendDlgItemMessageW(dlg, ID_THEME, CB_SETCURSEL, (WPARAM)s->theme, 0);
     check(L"Close to the notification area (tray)", s->close_to_tray, x, 68, 400, ID_TRAY);
     check(L"Start hidden (in the tray)", s->start_hidden, x, 92, 400, ID_HIDDEN);

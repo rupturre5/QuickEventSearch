@@ -1,5 +1,5 @@
 // The version of the program, its setup and its uninstaller (their .rc files, setup's code and build-native.cmd,
 // which puts QES_VERSION_SHORT at the end of the release file names in dist, use it).
-#define QES_VERSION 1,2,0,0
-#define QES_VERSION_STR "1.2.0.0"
-#define QES_VERSION_SHORT L"1.2.0"
+#define QES_VERSION 1,3,0,0
+#define QES_VERSION_STR "1.3.0.0"
+#define QES_VERSION_SHORT L"1.3.0"
