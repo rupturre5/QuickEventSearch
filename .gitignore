@@ -1,0 +1,3 @@
+# Build output: build-native.cmd recreates it (dist is kept: the ready-to-run program, setup and guide)
+bin/
+obj/

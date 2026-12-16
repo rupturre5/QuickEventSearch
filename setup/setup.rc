@@ -1,0 +1,48 @@
+// QuickEventSearch-Setup.exe (the program, the uninstaller, the icon and the guide inside) and, with /dUNINSTALLER,
+// QuickEventSearch-Uninstall.exe. /dGUIDE when docs\QuickEventSearch-User-Guide.pdf exists; /dDOCSHOT: runs without
+// administrator rights (only for the guide's screenshot).
+#include <windows.h>
+#include "../src/version.h"
+
+1 ICON "../src/app.ico"
+#ifdef DOCSHOT
+1 RT_MANIFEST "../src/app.manifest"
+#else
+1 RT_MANIFEST "setup.manifest"
+#endif
+
+#ifndef UNINSTALLER
+101 RCDATA "../bin/QuickEventSearch.exe"
+102 RCDATA "../bin/QuickEventSearch-Uninstall.exe"
+#ifdef GUIDE
+104 RCDATA "../docs/QuickEventSearch-User-Guide.pdf"
+#endif
+#endif
+103 RCDATA "../src/app.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION QES_VERSION
+PRODUCTVERSION QES_VERSION
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+#ifdef UNINSTALLER
+      VALUE "FileDescription", "QuickEventSearch uninstall"
+#else
+      VALUE "FileDescription", "QuickEventSearch setup"
+#endif
+      VALUE "CompanyName", "Alexandru Gabriel Vasile"
+      VALUE "FileVersion", QES_VERSION_STR
+      VALUE "ProductName", "QuickEventSearch"
+      VALUE "ProductVersion", QES_VERSION_STR
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
