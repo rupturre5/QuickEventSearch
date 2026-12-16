@@ -34,7 +34,7 @@ timeline of the events found. It keeps its own index of the events, so a search 
 
 <ul class="toc">
   <li>1. Installing and starting</li><li>2. The window</li><li>3. Searching</li><li>4. Filters, When, history and bookmarks</li>
-  <li>5. The timeline</li><li>6. Working with events and logs</li><li>6a. CrashForensics</li><li>7. The index and privacy</li><li>8. Settings</li>
+  <li>5. The timeline</li><li>6. Working with events and logs</li><li>6a. CrashForensics</li><li>6b. Error codes</li><li>7. The index and privacy</li><li>8. Settings</li>
   <li>9. Keyboard shortcuts</li><li>10. Search syntax reference</li><li>11. Command line (qes)</li><li>12. Troubleshooting</li>
 </ul>
 
@@ -163,6 +163,20 @@ drivers, and the dump settings. Reports name files (drivers, programs) only: no 
 result is an assumption, not a certainty: check it before acting on it. If a stop error has no dump, set Windows to keep
 a small memory dump (System Properties › Advanced › Startup and Recovery) and analyze again after the next one.</p>
 
+<h2>6b. Error codes</h2>
+<p>The <b>Error codes</b> tab (Ctrl+Shift+G, Tools › Error codes glossary) is a glossary of Windows' error codes:
+the system error codes (Win32), HRESULTs, NTSTATUS values and bug checks (stop codes), more than 10,000 in all.
+Type a number in any form (<code>5</code>, <code>0x80070005</code>, <code>80070005</code>, <code>-2147024891</code>,
+<code>0xC0000005</code>, <code>0x124</code>) or words (<code>access denied</code>, <code>FILE_NOT_FOUND</code>).
+A number finds every family that uses it; an HRESULT that wraps a system error code (0x8007xxxx) finds that code
+too. The text of a code tells its name, its family, Windows' own description, the parts of the number, and, for a
+stop code, what it means, its usual cause and its parameters.</p>
+<p><b>Look up the event's codes</b> (Ctrl+Shift+L, or right-click an event) finds the codes written in the event
+shown (0x numbers, and numbers after "error", "code", "status") and shows them; in CrashForensics it shows the
+finding's code. <b>Microsoft documentation</b> (or a double-click) opens Microsoft's page for the code.</p>
+<p>The names come from the Windows SDK's headers; the descriptions from the Windows the program runs on, so they
+are in its language.</p>
+
 <h2>7. The index and privacy</h2>
 <p>The index is <code>%LOCALAPPDATA%\QuickEventSearch\index.qes</code>, with <code>settings.json</code> and
 <code>history.json</code> beside it. It lives in your own profile, readable only by you and administrators, because it
@@ -192,6 +206,7 @@ the days kept are dropped; F5 updates at once; Rebuild the index reads everythin
 <tr><td>Ctrl+1 … Ctrl+9</td><td>Sort by a column</td><td>Ctrl+P, Ctrl+,</td><td>Settings</td></tr>
 <tr><td>Ctrl+Shift+A</td><td>CrashForensics: analyze this computer</td><td>Ctrl+Alt+Left / Right</td><td>Hide or show the tree / Actions</td></tr>
 <tr><td>Ctrl+Shift+K</td><td>The CrashForensics tab</td><td>Ctrl+Shift+E</td><td>The Events tab</td></tr>
+<tr><td>Ctrl+Shift+G</td><td>The Error codes tab</td><td>Ctrl+Shift+L</td><td>Look up the codes of the event shown</td></tr>
 <tr><td>F5</td><td>Update the index</td><td>Esc</td><td>Clear the search, then hide to the tray</td></tr>
 </table>
 
@@ -225,6 +240,7 @@ the days kept are dropped; F5 updates at once; Rebuild the index reads everythin
 <tr><td><code>qes props &lt;log&gt;</code></td><td>A log's properties</td></tr>
 <tr><td><code>qes export &lt;log&gt; &lt;file.evtx&gt;</code></td><td>Saves a log</td></tr>
 <tr><td><code>qes open &lt;file.qes&gt; &lt;file.evtx&gt;</code></td><td>Reads a saved log into an index</td></tr>
+<tr><td><code>qes err &lt;code or words&gt;</code></td><td>The error code glossary (5, 0x80070005, access denied)</td></tr>
 <tr><td><code>qes crash &lt;file.qes&gt; [file.dmp | folder] [--symbols]</code></td><td>The crash analysis as text (of an index, of one dump or of a folder of dumps)</td></tr>
 <tr><td><code>qes channels [--all]</code> · <code>latest</code> · <code>message</code> · <code>xml</code></td><td>The logs and their events, read directly</td></tr>
 </table>

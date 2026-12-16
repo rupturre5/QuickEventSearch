@@ -8,7 +8,7 @@ linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.4.0
+## Status: 1.5.0
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -44,6 +44,12 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   computer). Sources: the indexed events, Windows Error Reporting's Report.wer files, crash dumps (the kernel dump
   header; dbgeng.dll for modules and stacks) and Microsoft's bug check code reference. Built from public formats and
   documentation only. `qes crash <file.qes> [file.dmp | folder] [--symbols]` prints the analysis.
+- **Error codes (M9):** a glossary tab (Ctrl+Shift+G) of Windows' system error codes, HRESULTs, NTSTATUS values
+  and bug checks (over 10,000): search by number in any form (5, 0x80070005, -2147024891) or by words; Windows' own
+  description, the parts of the number, the wrapped system error code, a stop code's meaning and parameters, a link to
+  Microsoft's page. Look up the codes of an event (Ctrl+Shift+L) or of a crash. Names generated from the Windows SDK's
+  headers by `tools\gen-errcodes.py` (`src\errcodes.h`); descriptions from FormatMessage at run time.
+  `qes err <code or words>`.
 - **Themes:** System, Light, Dark, Gray, Black and 28 more (View > Theme > More light / dark themes, or Settings):
   `src\themes.h`, the palettes of `themes.rs` (colour values of the gedit style schemes at
   https://github.com/mig/gedit-themes). An extra theme colours the window, menus bar, list (its selected row too),
@@ -80,6 +86,7 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
 | M6 | Timeline report on demand (PDF, CSV) (1.1.0, done) |
 | M7 | Crash analysis on demand: Windows crash dumps, WER reports and crash events, a probable cause, a report (PDF, CSV) (1.2.0, done) |
 | M8 | The CrashForensics tab: suspects, parameters, stacks, drivers, events around a crash, dump settings, folders of dumps, optional symbols (1.4.0, done) |
+| M9 | The error code glossary: Win32, HRESULT, NTSTATUS, bug checks; look up an event's codes (1.5.0, done) |
 
 ## Building
 

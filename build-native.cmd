@@ -34,7 +34,7 @@ if not exist dist mkdir dist
 rem /MT: the C runtime is linked in, so the program needs nothing installed.  /utf-8: the sources are UTF-8.
 set "CFLAGS=/nologo /O2 /W3 /utf-8 /MT /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /Foobj\"
 set "LIBS=kernel32.lib user32.lib advapi32.lib shell32.lib ole32.lib wevtapi.lib version.lib"
-set "CORE=src\util.c src\evt.c src\regex.c src\ranges.c src\store.c src\collect.c src\query.c src\crash.c"
+set "CORE=src\util.c src\evt.c src\regex.c src\ranges.c src\store.c src\collect.c src\query.c src\crash.c src\errcodes.c"
 set "APP=src\json.c src\settings.c src\dialogs.c src\timeline.c src\pdf.c src\report.c src\app.c"
 set "SETUPLIBS=kernel32.lib user32.lib advapi32.lib shell32.lib ole32.lib gdi32.lib comctl32.lib version.lib wevtapi.lib"
 set "GUIDE="

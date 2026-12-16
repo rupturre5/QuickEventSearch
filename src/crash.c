@@ -124,6 +124,33 @@ const wchar_t *crash_bugcheck_name(uint32_t code)
     return NULL;
 }
 
+// The glossary's text for a bug check: what it means, its usual cause, its parameters ("" parts when not known).
+void crash_bugcheck_text(uint32_t code, WBuf *b)
+{
+    for (size_t i = 0; i < sizeof(BugChecks) / sizeof(*BugChecks); i++)
+    {
+        if (BugChecks[i].code != code) continue;
+        wb_add(b, BugChecks[i].meaning); wb_add(b, L"\r\n\r\nUsual cause: "); wb_add(b, BugChecks[i].cause); wb_add(b, L"\r\n");
+        break;
+    }
+    for (size_t i = 0; i < sizeof(Params) / sizeof(*Params); i++)
+    {
+        if (Params[i].code != code) continue;
+        wb_add(b, L"\r\nParameters:\r\n");
+        for (int k = 0; k < 4; k++)
+        {
+            wchar_t t[300]; swprintf(t, 300, L"%d: %ls\r\n", k + 1, Params[i].p[k][0] ? Params[i].p[k] : L"(see Microsoft's reference)");
+            wb_add(b, t);
+        }
+    }
+}
+
+const wchar_t *crash_exception_name(uint32_t code)
+{
+    const Exc *e = exception(code);
+    return e ? e->meaning : NULL;
+}
+
 static const BugCheck *bugcheck(uint32_t code)
 {
     for (size_t i = 0; i < sizeof(BugChecks) / sizeof(*BugChecks); i++) if (BugChecks[i].code == code) return &BugChecks[i];

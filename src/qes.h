@@ -215,6 +215,20 @@ const wchar_t *data_dir(void);
 typedef struct { bool kernel; int bits; uint32_t code, build, dump_type; uint64_t p[4]; int64_t time; } CrashDumpInfo;
 bool crash_dump_header(const uint8_t *h, size_t n, CrashDumpInfo *d);   // a kernel dump header ("PAGEDU64") or "MDMP"
 const wchar_t *crash_bugcheck_name(uint32_t code);
+void crash_bugcheck_text(uint32_t code, WBuf *b);   // what a bug check means, its cause and parameters (if known)
+const wchar_t *crash_exception_name(uint32_t code); // what an exception code means (if known)
+
+// ---- the error code glossary (errcodes.c): names from the Windows SDK, descriptions from Windows (FormatMessage)
+enum { ERR_WIN32, ERR_HRESULT, ERR_NTSTATUS, ERR_BUGCHECK, ERR_KINDS };
+typedef struct { uint32_t code; uint8_t kind; const char *name; } ErrCode;
+int err_count(void);
+const ErrCode *err_get(int i);
+const wchar_t *err_kind_name(int kind);
+const wchar_t *err_desc(int i);                     // Windows' text ("" if it has none); cached
+void err_text(int i, WBuf *b);                      // the whole entry: code, name, kind, description, notes
+int err_find(const wchar_t *query, int *out, int cap);   // numbers (dec, hex, negative) or words; the matches' indexes
+void err_doc_url(int i, wchar_t *url, int cap);     // Microsoft's documentation of the entry
+int err_codes_in(const wchar_t *text, wchar_t *query, int cap);   // the error codes written in a text, as a query
 
 enum { CF_BSOD, CF_STOP, CF_GPU, CF_HARDWARE, CF_DISK, CF_DUMPFAIL, CF_APP, CF_HANG };
 typedef struct { wchar_t name[96], path[MAX_PATH]; uint32_t code; int count; } CrashModule;

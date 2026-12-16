@@ -29,13 +29,13 @@
 #define SAVE_EVERY (5 * 60 * 1000)     // live changes are saved at most this often (the file is large)
 #define HOTKEY_ID 1
 
-enum { IDC_SEARCH = 100, IDC_FILTER, IDC_WHEN, IDC_TREE, IDC_TIMELINE, IDC_LIST, IDC_TABS, IDC_DETAIL, IDC_ACTIONS, IDC_CSUM, IDC_CLIST, IDC_CDETAIL };
+enum { IDC_SEARCH = 100, IDC_FILTER, IDC_WHEN, IDC_TREE, IDC_TIMELINE, IDC_LIST, IDC_TABS, IDC_DETAIL, IDC_ACTIONS, IDC_CSUM, IDC_CLIST, IDC_CDETAIL, IDC_GSEARCH, IDC_GLIST, IDC_GDETAIL };
 enum {
     CMD_EXIT = 1000, CMD_REFRESH, CMD_COPY, CMD_COPY_XML, CMD_FIND, CMD_ABOUT, CMD_CASE, CMD_WW, CMD_DIA, CMD_REGEX, CMD_SYNTAX,
     CMD_SETTINGS, CMD_SETTINGS2, CMD_REBUILD, CMD_ADMIN, CMD_ADVANCED, CMD_HISTORY, CMD_BACK, CMD_FORWARD, CMD_ADD_BOOKMARK,
     CMD_ORGANIZE_BOOKMARKS, CMD_ADD_FILTER, CMD_ORGANIZE_FILTERS, CMD_PROPERTIES, CMD_SHOW, CMD_ASC, CMD_DESC,
     CMD_CLEAR_RANGE, CMD_ZOOM_RANGE, CMD_RESET_ZOOM,
-    CMD_FILTER_SOURCE, CMD_FILTER_ID, CMD_AROUND, CMD_LOG_PROPS, CMD_CLEAR_LOG, CMD_SAVE_LOG, CMD_OPEN_SAVED, CMD_EXPORT_CSV, CMD_EXPORT_XML, CMD_REMOVE_SAVED, CMD_GUIDE, CMD_REPORT, CMD_CRASH, CMD_CRASH_DUMP, CMD_TOGGLE_LEFT, CMD_TOGGLE_RIGHT, CMD_CRASH_FOLDER, CMD_CRASH_SYMBOLS, CMD_CRASH_PDF, CMD_CRASH_CSV, CMD_VIEW_EVENTS, CMD_VIEW_CRASH,
+    CMD_FILTER_SOURCE, CMD_FILTER_ID, CMD_AROUND, CMD_LOG_PROPS, CMD_CLEAR_LOG, CMD_SAVE_LOG, CMD_OPEN_SAVED, CMD_EXPORT_CSV, CMD_EXPORT_XML, CMD_REMOVE_SAVED, CMD_GUIDE, CMD_REPORT, CMD_CRASH, CMD_CRASH_DUMP, CMD_TOGGLE_LEFT, CMD_TOGGLE_RIGHT, CMD_CRASH_FOLDER, CMD_CRASH_SYMBOLS, CMD_CRASH_PDF, CMD_CRASH_CSV, CMD_VIEW_EVENTS, CMD_VIEW_CRASH, CMD_VIEW_CODES, CMD_CODE_DOCS, CMD_CODE_COPY, CMD_CODE_LOOKUP,
     CMD_THEME = 1900, CMD_CHART = 1110, CMD_WHEN = 1120, CMD_COLUMN = 1200, CMD_SORT = 1230, CMD_FILTER = 1300, CMD_BOOKMARK = 1500, CMD_LAST = 1999,
 };
 enum { WM_APP_CHANNELS = WM_APP + 1, WM_APP_INDEX, WM_APP_SHOW, WM_APP_QUIT, WM_APP_RESULTS, WM_APP_TRAY, WM_APP_SAVED, WM_APP_CRASH };
@@ -45,8 +45,10 @@ enum { SPLIT_NONE = -1, SPLIT_LEFT, SPLIT_RIGHT, SPLIT_TIMELINE, SPLIT_DETAIL, S
 static HINSTANCE inst;
 static HWND hwnd, hsearch, hfilter, hwhen, htree, htimeline, hlist, htabs, hdetail, hactions;
 static HWND hcsum, hclist, hcdetail;          // the CrashForensics tab: summary, findings, the finding's detail
+static HWND hgsearch, hglist, hgdetail;       // the Error codes tab: its search, the codes, the code's text
+static int *ghits, nghits;                    // the codes found (indexes into the glossary)
 static HFONT mono_font;
-static int view_mode;                         // 0 Events, 1 CrashForensics
+static int view_mode;                         // 0 Events, 1 CrashForensics, 2 Error codes
 static RECT strip_rect;                       // the view strip (Events | CrashForensics)
 static HFONT font, bold_font;
 static int dpi = 96;
@@ -425,8 +427,11 @@ static void search(void) { search_ex(false); }
 
 static const wchar_t *log_name(int i) { return store_str(store, store->ch[store->channel[i]].name); }
 
+static int nghits_shown(void);
+
 static void show_status(void)
 {
+    if (view_mode == 2) { status(L"Error codes: %d of %d.", nghits_shown(), err_count()); return; }   // the glossary's own count
     wchar_t total[32], found[32], logs[32];
     AcquireSRWLockShared(&lock);
     thousands(store_live(store), total, 32);
@@ -729,6 +734,7 @@ static void apply_theme(void)
     SetWindowTheme(ListView_GetHeader(hlist), dark ? L"DarkMode_ItemsView" : NULL, NULL);
     SetWindowTheme(htree, ex, NULL);
     SetWindowTheme(hsearch, dark ? L"DarkMode_CFD" : NULL, NULL);
+    SetWindowTheme(hgsearch, dark ? L"DarkMode_CFD" : NULL, NULL);
     SetWindowTheme(hfilter, dark ? L"DarkMode_CFD" : NULL, NULL);
     SetWindowTheme(hwhen, dark ? L"DarkMode_CFD" : NULL, NULL);
     SetWindowTheme(hdetail, dark ? L"DarkMode_Explorer" : NULL, NULL);
@@ -739,6 +745,10 @@ static void apply_theme(void)
     SetWindowTheme(hcsum, dark ? L"DarkMode_Explorer" : NULL, NULL);
     SetWindowTheme(hcdetail, dark ? L"DarkMode_Explorer" : NULL, NULL);
     ListView_SetBkColor(hclist, edit_bg); ListView_SetTextBkColor(hclist, edit_bg); ListView_SetTextColor(hclist, fg);
+    SetWindowTheme(hglist, ex, NULL);
+    SetWindowTheme(ListView_GetHeader(hglist), dark ? L"DarkMode_ItemsView" : NULL, NULL);
+    SetWindowTheme(hgdetail, dark ? L"DarkMode_Explorer" : NULL, NULL);
+    ListView_SetBkColor(hglist, edit_bg); ListView_SetTextBkColor(hglist, edit_bg); ListView_SetTextColor(hglist, fg);
     TreeView_SetBkColor(htree, edit_bg); TreeView_SetTextColor(htree, fg); TreeView_SetLineColor(htree, line_color);
     timeline_theme();
     dark_menus(dark);
@@ -808,6 +818,7 @@ static const struct { const wchar_t *text; int cmd; } Actions[] = {
     { L"Filter by this source", CMD_FILTER_SOURCE }, { L"Filter by this event ID", CMD_FILTER_ID }, { L"Events around this one", CMD_AROUND },
     { L"Timeline", 0 }, { L"Clear the time range", CMD_CLEAR_RANGE }, { L"Show everything", CMD_RESET_ZOOM }, { L"Timeline report…", CMD_REPORT },
     { L"CrashForensics", 0 }, { L"Analyze this computer", CMD_CRASH }, { L"Analyze a dump file…", CMD_CRASH_DUMP }, { L"Analyze a folder…", CMD_CRASH_FOLDER },
+    { L"Error codes", 0 }, { L"Glossary", CMD_VIEW_CODES }, { L"Look up this event's codes", CMD_CODE_LOOKUP },
     { L"QuickEventSearch", 0 }, { L"Settings…", CMD_SETTINGS }, { L"User guide", CMD_GUIDE }, { L"Restart as administrator", CMD_ADMIN }, { L"About", CMD_ABOUT },
 };
 #define NACTIONS ((int)(sizeof(Actions) / sizeof(Actions[0])))
@@ -941,6 +952,7 @@ static void build_menu(void)
     AppendMenuW(view, MF_POPUP, (UINT_PTR)chartm, L"&Timeline");
     item(view, CMD_VIEW_EVENTS, L"&Events\tCtrl+Shift+E", view_mode == 0);
     item(view, CMD_VIEW_CRASH, L"&CrashForensics\tCtrl+Shift+K", view_mode == 1);
+    item(view, CMD_VIEW_CODES, L"Error c&odes\tCtrl+Shift+G", view_mode == 2);
     AppendMenuW(view, MF_SEPARATOR, 0, NULL);
     item(view, CMD_TOGGLE_LEFT, L"Log &tree\tCtrl+Alt+Left", !S.hide_left);
     item(view, CMD_TOGGLE_RIGHT, L"&Actions pane\tCtrl+Alt+Right", !S.hide_right);
@@ -1005,6 +1017,9 @@ static void build_menu(void)
     item(tools, CMD_CRASH_DUMP, L"Analyze a &dump file…", false);
     item(tools, CMD_CRASH_FOLDER, L"Analyze a &folder of dumps…", false);
     AppendMenuW(tools, MF_SEPARATOR, 0, NULL);
+    item(tools, CMD_VIEW_CODES, L"Error &codes glossary\tCtrl+Shift+G", false);
+    item(tools, CMD_CODE_LOOKUP, L"&Look up the error codes of this event\tCtrl+Shift+L", false);
+    AppendMenuW(tools, MF_SEPARATOR, 0, NULL);
     item(tools, CMD_REPORT, L"&Timeline report (PDF, CSV)…", false);
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)tools, L"&Tools");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)help, L"&Help");
@@ -1036,7 +1051,7 @@ static HACCEL make_accelerators(void)
         { FCONTROL | FSHIFT | FVIRTKEY, 'C', CMD_COPY_XML }, { FVIRTKEY, VK_F5, CMD_REFRESH }, { FCONTROL | FVIRTKEY, 'F', CMD_FIND },
         { FCONTROL | FVIRTKEY, 'I', CMD_CASE }, { FCONTROL | FVIRTKEY, 'B', CMD_WW },
         { FCONTROL | FVIRTKEY, 'M', CMD_DIA }, { FCONTROL | FVIRTKEY, 'R', CMD_REGEX },
-        { FCONTROL | FSHIFT | FVIRTKEY, 'F', CMD_ADVANCED }, { FCONTROL | FSHIFT | FVIRTKEY, 'A', CMD_CRASH }, { FCONTROL | FSHIFT | FVIRTKEY, 'E', CMD_VIEW_EVENTS }, { FCONTROL | FSHIFT | FVIRTKEY, 'K', CMD_VIEW_CRASH }, { FCONTROL | FALT | FVIRTKEY, VK_LEFT, CMD_TOGGLE_LEFT }, { FCONTROL | FALT | FVIRTKEY, VK_RIGHT, CMD_TOGGLE_RIGHT }, { FCONTROL | FVIRTKEY, 'H', CMD_HISTORY },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'F', CMD_ADVANCED }, { FCONTROL | FSHIFT | FVIRTKEY, 'A', CMD_CRASH }, { FCONTROL | FSHIFT | FVIRTKEY, 'E', CMD_VIEW_EVENTS }, { FCONTROL | FSHIFT | FVIRTKEY, 'K', CMD_VIEW_CRASH }, { FCONTROL | FSHIFT | FVIRTKEY, 'G', CMD_VIEW_CODES }, { FCONTROL | FSHIFT | FVIRTKEY, 'L', CMD_CODE_LOOKUP }, { FCONTROL | FALT | FVIRTKEY, VK_LEFT, CMD_TOGGLE_LEFT }, { FCONTROL | FALT | FVIRTKEY, VK_RIGHT, CMD_TOGGLE_RIGHT }, { FCONTROL | FVIRTKEY, 'H', CMD_HISTORY },
         { FALT | FVIRTKEY, VK_LEFT, CMD_BACK }, { FALT | FVIRTKEY, VK_RIGHT, CMD_FORWARD },
         { FCONTROL | FVIRTKEY, 'D', CMD_ADD_BOOKMARK }, { FCONTROL | FSHIFT | FVIRTKEY, 'B', CMD_ORGANIZE_BOOKMARKS },
         { FVIRTKEY, VK_F1, CMD_SYNTAX },
@@ -1534,6 +1549,109 @@ static void show_crashes(CrashReport *r)
     InvalidateRect(hwnd, &strip_rect, FALSE);
 }
 
+// ------------------------------------------------------------------ the Error codes tab (errcodes.c)
+
+static int nghits_shown(void) { return nghits; }
+
+static int code_selected(void) { int k = ListView_GetNextItem(hglist, -1, LVNI_SELECTED); return k >= 0 && k < nghits ? ghits[k] : -1; }
+
+static void show_code(void)
+{
+    int i = code_selected();
+    if (i < 0) { SetWindowTextW(hgdetail, nghits ? L"" : L"No error code matches. Type a number (5, 0x80070005, -2147024891, C0000005) or words (access denied, ERROR_FILE_NOT_FOUND)."); return; }
+    WBuf b; wb_init(&b);
+    err_text(i, &b);
+    wchar_t url[300]; err_doc_url(i, url, 300);
+    wb_add(&b, L"\r\nMicrosoft's documentation: "); wb_add(&b, url); wb_add(&b, L"\r\n");
+    SetWindowTextW(hgdetail, b.s);
+    wb_free(&b);
+}
+
+static void glossary_search(void)
+{
+    wchar_t q[256]; GetWindowTextW(hgsearch, q, 256);
+    if (!ghits) ghits = xmalloc((size_t)err_count() * sizeof(int));
+    HCURSOR old = SetCursor(LoadCursorW(NULL, IDC_WAIT));   // the first search by words asks Windows for every text
+    nghits = err_find(q, ghits, err_count());
+    SetCursor(old);
+    ListView_SetItemCountEx(hglist, nghits, 0);
+    ListView_SetItemState(hglist, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+    if (nghits) { ListView_SetItemState(hglist, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED); ListView_EnsureVisible(hglist, 0, FALSE); }
+    InvalidateRect(hglist, NULL, FALSE);
+    show_code();
+    status(L"Error codes: %d of %d.", nghits, err_count());
+}
+
+static void code_text(NMLVDISPINFOW *d)
+{
+    int k = d->item.iItem;
+    if (k < 0 || k >= nghits || !(d->item.mask & LVIF_TEXT)) return;
+    const ErrCode *e = err_get(ghits[k]);
+    static const wchar_t *const Short[ERR_KINDS] = { L"Win32", L"HRESULT", L"NTSTATUS", L"Bug check" };
+    switch (d->item.iSubItem)
+    {
+    case 0: swprintf(d->item.pszText, d->item.cchTextMax, L"0x%08X", e->code); break;
+    case 1: swprintf(d->item.pszText, d->item.cchTextMax, e->code < 0x80000000u ? L"%u" : L"%d", e->code); break;
+    case 2: swprintf(d->item.pszText, d->item.cchTextMax, L"%hs", e->name); break;
+    case 3: swprintf(d->item.pszText, d->item.cchTextMax, L"%ls", Short[e->kind]); break;
+    case 4:
+    {
+        const wchar_t *t = err_desc(ghits[k]);
+        int n = 0; while (t[n] && t[n] != '\r' && t[n] != '\n' && n < d->item.cchTextMax - 1) { d->item.pszText[n] = t[n]; n++; }
+        d->item.pszText[n] = 0;
+        break;
+    }
+    }
+}
+
+static void set_view(int k);
+
+static void code_docs(void)
+{
+    int i = code_selected();
+    if (i < 0) return;
+    wchar_t url[300]; err_doc_url(i, url, 300);
+    ShellExecuteW(hwnd, L"open", url, NULL, NULL, SW_SHOWNORMAL);
+}
+
+static void code_copy(void)
+{
+    int i = code_selected();
+    if (i < 0) return;
+    WBuf b; wb_init(&b); err_text(i, &b);
+    copy_text(b.s);
+    wb_free(&b);
+    status(L"Copied.");
+}
+
+// The error codes of the event or the crash shown, in the Error codes tab.
+static void code_lookup(void)
+{
+    wchar_t q[300] = L"";
+    if (view_mode == 1 && crash_report)
+    {
+        int k = ListView_GetNextItem(hclist, -1, LVNI_SELECTED);
+        if (k >= 0 && k < crash_report->n)
+        {
+            const CrashFinding *x = &crash_report->f[k];
+            if (x->code) swprintf(q, 300, L"0x%X", x->code);
+            else { WBuf b; wb_init(&b); wb_add(&b, x->title); wb_add(&b, L" "); wb_add(&b, x->meaning); err_codes_in(b.s, q, 300); wb_free(&b); }
+        }
+    }
+    else if (view_mode == 0)
+    {
+        int n = GetWindowTextLengthW(hdetail);
+        wchar_t *t = xmalloc(((size_t)n + 1) * sizeof(wchar_t));
+        GetWindowTextW(hdetail, t, n + 1);
+        err_codes_in(t, q, 300);
+        xfree(t);
+    }
+    else return;
+    if (!q[0]) { status(view_mode ? L"This finding has no error code." : L"No error code was found in this event."); return; }
+    set_view(2);
+    SetWindowTextW(hgsearch, q);   // EN_CHANGE searches
+}
+
 static void build_menu(void);
 static void layout(void);
 
@@ -1545,6 +1663,9 @@ static void set_view(int k)
     build_menu();
     InvalidateRect(hwnd, NULL, TRUE);
     if (k == 1 && !crash_report && !crash_running) analyze_crashes(0);
+    if (k == 2) { if (!ghits) glossary_search(); SetFocus(hgsearch); }
+    if (k == 0) show_status();
+    if (k == 2 && ghits) show_status();
 }
 
 static void layout(void);
@@ -1651,6 +1772,10 @@ static void command(int id)
     case CMD_CRASH_CSV: crash_save(false); break;
     case CMD_VIEW_EVENTS: set_view(0); break;
     case CMD_VIEW_CRASH: set_view(1); break;
+    case CMD_VIEW_CODES: set_view(2); break;
+    case CMD_CODE_DOCS: code_docs(); break;
+    case CMD_CODE_COPY: code_copy(); break;
+    case CMD_CODE_LOOKUP: code_lookup(); break;
     case CMD_TOGGLE_LEFT: case CMD_TOGGLE_RIGHT:
         if (id == CMD_TOGGLE_LEFT) S.hide_left = !S.hide_left; else S.hide_right = !S.hide_right;
         layout(); build_menu(); save_settings();
@@ -1691,6 +1816,7 @@ static void list_menu(POINT pt)
     item(m, CMD_FILTER_SOURCE, L"Filter by this &source", false);
     item(m, CMD_FILTER_ID, L"Filter by this event &ID", false);
     item(m, CMD_AROUND, L"Events &around this one (±5 minutes, every log)", false);
+    item(m, CMD_CODE_LOOKUP, L"Look up its &error codes\tCtrl+Shift+L", false);
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     item(m, CMD_EXPORT_CSV, L"Save the events found as &CSV…", false);
     item(m, CMD_EXPORT_XML, L"Save the events found as X&ML…", false);
@@ -1755,7 +1881,7 @@ static void make_font(void)
     if (mono_font) DeleteObject(mono_font);
     mono_font = CreateFontIndirectW(&m.lfMessageFont);
     if (hcdetail) SendMessageW(hcdetail, WM_SETFONT, (WPARAM)mono_font, TRUE);
-    HWND ctl[] = { hsearch, hfilter, hwhen, htree, hlist, hdetail, hactions, hcsum, hclist };
+    HWND ctl[] = { hsearch, hfilter, hwhen, htree, hlist, hdetail, hactions, hcsum, hclist, hgsearch, hglist, hgdetail };
     for (size_t i = 0; i < sizeof(ctl) / sizeof(ctl[0]); i++) if (ctl[i]) SendMessageW(ctl[i], WM_SETFONT, (WPARAM)font, TRUE);
     if (hactions) SendMessageW(hactions, LB_SETITEMHEIGHT, 0, D(22));
     timeline_theme();
@@ -1785,6 +1911,10 @@ static const wchar_t *strip_label(int cmd)
     {
     case CMD_VIEW_EVENTS: return L"Events";
     case CMD_VIEW_CRASH: return L"CrashForensics";
+    case CMD_VIEW_CODES: return L"Error codes";
+    case CMD_CODE_DOCS: return strip_short ? L"Docs\u2026" : L"Microsoft documentation\u2026";
+    case CMD_CODE_COPY: return L"Copy";
+    case CMD_CODE_LOOKUP: return strip_short ? L"From the event" : L"Look up the event's codes";
     case CMD_CRASH: return L"\u21BB Analyze this computer";
     case CMD_CRASH_DUMP: return L"Dump file\u2026";
     case CMD_CRASH_FOLDER: return L"Folder of dumps\u2026";
@@ -1798,24 +1928,27 @@ static const wchar_t *strip_label(int cmd)
 static void layout_strip(int x, int y, int w, int h)
 {
     strip_rect = (RECT){ x, y, x + w, y + h };
-    static const int Tabs[] = { CMD_VIEW_EVENTS, CMD_VIEW_CRASH }, Buttons[] = { CMD_CRASH, CMD_CRASH_DUMP, CMD_CRASH_FOLDER, CMD_CRASH_SYMBOLS, CMD_CRASH_PDF, CMD_CRASH_CSV };
+    static const int Tabs[] = { CMD_VIEW_EVENTS, CMD_VIEW_CRASH, CMD_VIEW_CODES };
+    static const int CrashButtons[] = { CMD_CRASH, CMD_CRASH_DUMP, CMD_CRASH_FOLDER, CMD_CRASH_SYMBOLS, CMD_CRASH_PDF, CMD_CRASH_CSV }, CodeButtons[] = { CMD_CODE_DOCS, CMD_CODE_COPY };
+    const int *Buttons = view_mode == 1 ? CrashButtons : CodeButtons;
+    int nbuttons = view_mode == 1 ? 6 : view_mode == 2 ? 2 : 0;
     HDC dc = GetDC(hwnd); HGDIOBJ of = SelectObject(dc, font);
     nstrip = 0;
     int at = x;
-    for (int k = 0; k < 2; k++)
+    strip_short = false;
+    for (int k = 0; k < 3; k++)
     {
         SIZE sz; GetTextExtentPoint32W(dc, strip_label(Tabs[k]), (int)wcslen(strip_label(Tabs[k])), &sz);
         strip[nstrip++] = (StripItem){ { at, y, at + sz.cx + D(28), y + h }, Tabs[k], true };
         at += sz.cx + D(30);
     }
-    if (view_mode == 1)
+    if (nbuttons)
     {
         at += D(12);
         int need = 0;
-        strip_short = false;
-        for (int k = 0; k < 6; k++) { SIZE sz; GetTextExtentPoint32W(dc, strip_label(Buttons[k]), (int)wcslen(strip_label(Buttons[k])), &sz); need += sz.cx + D(22); }
+        for (int k = 0; k < nbuttons; k++) { SIZE sz; GetTextExtentPoint32W(dc, strip_label(Buttons[k]), (int)wcslen(strip_label(Buttons[k])), &sz); need += sz.cx + D(22); }
         if (at + need > x + w) strip_short = true;
-        for (int k = 0; k < 6; k++)
+        for (int k = 0; k < nbuttons; k++)
         {
             SIZE sz; GetTextExtentPoint32W(dc, strip_label(Buttons[k]), (int)wcslen(strip_label(Buttons[k])), &sz);
             if (at + sz.cx + D(18) > x + w) break;
@@ -1837,7 +1970,7 @@ static void paint_strip(HDC dc)
     for (int i = 0; i < nstrip; i++)
     {
         StripItem *it = &strip[i];
-        bool on = it->tab && ((it->cmd == CMD_VIEW_EVENTS) == (view_mode == 0));
+        bool on = it->tab && it->cmd == (view_mode == 0 ? CMD_VIEW_EVENTS : view_mode == 1 ? CMD_VIEW_CRASH : CMD_VIEW_CODES);
         if (it->tab)
         {
             if (on)
@@ -1894,9 +2027,29 @@ static void layout(void)
     layout_strip(cx, y, cw, vh);
     y += vh + g;
     bool ev = view_mode == 0;
-    HWND evs[] = { htimeline, hlist, htabs, hdetail }, crs[] = { hcsum, hclist, hcdetail };
+    HWND evs[] = { htimeline, hlist, htabs, hdetail }, crs[] = { hcsum, hclist, hcdetail }, gls[] = { hgsearch, hglist, hgdetail };
     for (int k = 0; k < 4; k++) ShowWindow(evs[k], ev ? SW_SHOW : SW_HIDE);
-    for (int k = 0; k < 3; k++) ShowWindow(crs[k], ev ? SW_HIDE : SW_SHOW);
+    for (int k = 0; k < 3; k++) ShowWindow(crs[k], view_mode == 1 ? SW_SHOW : SW_HIDE);
+    for (int k = 0; k < 3; k++) ShowWindow(gls[k], view_mode == 2 ? SW_SHOW : SW_HIDE);
+    if (view_mode == 2)
+    {
+        // Error codes: the search, the codes, the code's text
+        MoveWindow(hgsearch, cx, y, cw, sh, TRUE); y += sh + g;
+        int all = H - y, lh2 = clampi(all * 11 / 20, D(100), all - D(100));
+        MoveWindow(hglist, cx, y, cw, lh2, TRUE); y += lh2 + g;
+        {
+            int fixed = 0; for (int c = 0; c < 4; c++) fixed += ListView_GetColumnWidth(hglist, c);
+            RECT lr; GetClientRect(hglist, &lr);
+            int fw2 = lr.right - fixed - GetSystemMetricsForDpi(SM_CXVSCROLL, (UINT)dpi);
+            ListView_SetColumnWidth(hglist, 4, fw2 < D(200) ? D(200) : fw2);
+        }
+        MoveWindow(hgdetail, cx, y, cw, H - y, TRUE);
+        splits[SPLIT_TIMELINE] = splits[SPLIT_DETAIL] = (RECT){ 0 };
+        splits[SPLIT_LEFT] = S.hide_left ? (RECT){ 0 } : (RECT){ left, 0, left + g, H };
+        splits[SPLIT_RIGHT] = S.hide_right ? (RECT){ 0 } : (RECT){ W - right - g, 0, W - right, H };
+        InvalidateRect(hwnd, NULL, TRUE);
+        return;
+    }
     if (!ev)
     {
         // CrashForensics: the summary, the findings, the finding's detail
@@ -2025,6 +2178,19 @@ static void create_children(void)
     }
     hcdetail = child(L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY, WS_EX_CLIENTEDGE, IDC_CDETAIL);   // wraps
     ShowWindow(hcsum, SW_HIDE); ShowWindow(hclist, SW_HIDE); ShowWindow(hcdetail, SW_HIDE);
+    // the Error codes tab
+    hgsearch = child(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, IDC_GSEARCH);
+    SendMessageW(hgsearch, EM_SETCUEBANNER, TRUE, (LPARAM)L"An error code (5, 0x80070005, -2147024891, C0000005, 0x124) or words (access denied, ERROR_FILE_NOT_FOUND)");
+    hglist = child(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS | LVS_SINGLESEL, WS_EX_CLIENTEDGE, IDC_GLIST);
+    ListView_SetExtendedListViewStyle(hglist, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    SetWindowSubclass(hglist, header_text, 0, 0);
+    {
+        static const wchar_t *const Cols[] = { L"Code", L"Decimal", L"Name", L"Kind", L"Description" };
+        static const int Widths[] = { 95, 100, 300, 80, 400 };
+        for (int c = 0; c < 5; c++) { LVCOLUMNW col = { LVCF_TEXT | LVCF_WIDTH | LVCF_FMT, c == 1 ? LVCFMT_RIGHT : LVCFMT_LEFT, D(Widths[c]) }; col.pszText = (wchar_t *)Cols[c]; ListView_InsertColumn(hglist, c, &col); }
+    }
+    hgdetail = child(L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY, WS_EX_CLIENTEDGE, IDC_GDETAIL);
+    ShowWindow(hgsearch, SW_HIDE); ShowWindow(hglist, SW_HIDE); ShowWindow(hgdetail, SW_HIDE);
     for (int i = 0; i < NACTIONS; i++)
         if (Actions[i].cmd != CMD_ADMIN || !is_admin()) SendMessageW(hactions, LB_ADDSTRING, 0, (LPARAM)i);
     make_font();
@@ -2330,6 +2496,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             if (!navigating) SetTimer(h, TIMER_COMMIT, 1500, NULL);
             return 0;
         }
+        if (id == IDC_GSEARCH && code == EN_CHANGE) { glossary_search(); return 0; }
         if (id == IDC_FILTER && code == CBN_SELCHANGE)
         {
             int k = (int)SendMessageW(hfilter, CB_GETCURSEL, 0, 0);
@@ -2385,6 +2552,14 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             case NM_RCLICK: { POINT p; GetCursorPos(&p); list_menu(p); return 0; }
             case NM_CUSTOMDRAW: return list_draw(hlist, (NMLVCUSTOMDRAW *)lp);
             }
+        }
+        if (n->idFrom == IDC_GLIST)
+        {
+            if (n->code == LVN_GETDISPINFOW) { code_text((NMLVDISPINFOW *)lp); return 0; }
+            if (n->code == NM_CUSTOMDRAW) return list_draw(hglist, (NMLVCUSTOMDRAW *)lp);
+            if (n->code == LVN_ITEMCHANGED) { NMLISTVIEW *v = (NMLISTVIEW *)lp; if ((v->uNewState & LVIS_SELECTED) && !(v->uOldState & LVIS_SELECTED)) show_code(); }
+            if (n->code == NM_DBLCLK) code_docs();
+            return 0;
         }
         if (n->idFrom == IDC_CLIST)
         {

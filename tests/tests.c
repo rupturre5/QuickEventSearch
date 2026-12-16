@@ -249,6 +249,34 @@ int main(void)
         check(crash_bugcheck_name(0x12345) == NULL, "unknown stop code");
     }
 
+    {
+        // the error code glossary
+        int hits[64];
+        check(err_count() > 8000, "the glossary has the SDK's codes");
+        int n = err_find(L"5", hits, 64);
+        bool win = false, hr = false;
+        for (int k = 0; k < n; k++) { const ErrCode *e = err_get(hits[k]); win |= e->kind == ERR_WIN32 && !strcmp(e->name, "ERROR_ACCESS_DENIED"); hr |= e->kind == ERR_HRESULT && !strcmp(e->name, "E_ACCESSDENIED"); }
+        check(win && hr, "5 finds ERROR_ACCESS_DENIED and E_ACCESSDENIED");
+        n = err_find(L"-2147024891", hits, 64);
+        win = false; for (int k = 0; k < n; k++) win |= !strcmp(err_get(hits[k])->name, "ERROR_ACCESS_DENIED");
+        check(win, "a negative HRESULT finds its system error code");
+        n = err_find(L"0xC0000005", hits, 64);
+        bool av = false; for (int k = 0; k < n; k++) av |= !strcmp(err_get(hits[k])->name, "STATUS_ACCESS_VIOLATION");
+        check(av, "0xC0000005 is STATUS_ACCESS_VIOLATION");
+        n = err_find(L"0x124", hits, 64);
+        bool bc = false; for (int k = 0; k < n; k++) bc |= err_get(hits[k])->kind == ERR_BUGCHECK && !strcmp(err_get(hits[k])->name, "WHEA_UNCORRECTABLE_ERROR");
+        check(bc, "0x124 is the bug check WHEA_UNCORRECTABLE_ERROR");
+        n = err_find(L"access_denied", hits, 64);
+        check(n > 3, "a name part finds codes");
+        int w = -1; n = err_find(L"0x5", hits, 64);
+        for (int k = 0; k < n; k++) if (err_get(hits[k])->kind == ERR_WIN32) w = hits[k];
+        check(w >= 0 && err_desc(w)[0], "Windows describes ERROR_ACCESS_DENIED");
+        wchar_t q[200];
+        check(err_codes_in(L"Faulting application x.exe, exception code 0xc0000005, version 1.2.3.4", q, 200) == 1 && !wcscmp(q, L"0xC0000005"), "the code in a crash event");
+        check(err_codes_in(L"The service terminated with the following error: 1067. Build 19045.", q, 200) == 1 && !wcscmp(q, L"0x42B"), "a number after 'error'");
+        check(err_codes_in(L"version 10.0.19041.1 at 0x7ff600001234 took 300 ms", q, 200) == 0, "no codes in versions and addresses");
+    }
+
     printf("Engine tests: %d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;
 }

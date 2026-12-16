@@ -20,7 +20,8 @@ static int usage(void)
 {
     fwprintf(stderr, L"usage: qes index <file.qes> [days] [threads] | search <file.qes> <search> [n] | batch <file.qes> <searches.txt>\n"
                      L"     | stats <file.qes> | channels [--all] | latest <log> [n] | message <log> <record> | xml <log> <record> | version\n"
-                     L"     | props <log> | export <log> <file.evtx> | open <file.qes> <file.evtx> | crash <file.qes> [file.dmp|folder] [--symbols]\n");
+                     L"     | props <log> | export <log> <file.evtx> | open <file.qes> <file.evtx> | crash <file.qes> [file.dmp|folder] [--symbols]\n"
+                     L"     | err <code or words>\n");
     return 2;
 }
 
@@ -124,6 +125,31 @@ int wmain(int argc, wchar_t **argv)
         }
         fclose(f); store_free(s);
         return bad ? 1 : 0;
+    }
+    if (!wcscmp(cmd, L"err") && argc >= 3)
+    {
+        // qes err <code or words>: the error code glossary (5, 0x80070005, -2147024891, access denied)
+        wchar_t q[512] = L"";
+        for (int i = 2; i < argc; i++) { if (i > 2) wcscat_s(q, 512, L" "); wcscat_s(q, 512, argv[i]); }
+        int *hits = xmalloc((size_t)err_count() * sizeof(int));
+        int n = err_find(q, hits, err_count());
+        for (int k = 0; k < n && k < 50; k++)
+        {
+            WBuf b; wb_init(&b);
+            if (n <= 5) { err_text(hits[k], &b); wb_add(&b, L"\r\n"); }
+            else
+            {
+                const ErrCode *e = err_get(hits[k]); wchar_t t[400];
+                swprintf(t, 400, L"0x%08X  %-10.10ls %hs: %.120ls\r\n", e->code, e->kind == ERR_WIN32 ? L"Win32" : e->kind == ERR_HRESULT ? L"HRESULT" : e->kind == ERR_NTSTATUS ? L"NTSTATUS" : L"Bug check", e->name, err_desc(hits[k]));
+                wb_add(&b, t);
+            }
+            fwprintf(stdout, L"%ls", b.s ? b.s : L"");
+            wb_free(&b);
+        }
+        if (n > 50) fwprintf(stdout, L"… and %d more\n", n - 50);
+        if (!n) fwprintf(stdout, L"No error code matches.\n");
+        xfree(hits);
+        return n ? 0 : 1;
     }
     if (!wcscmp(cmd, L"crash") && argc >= 3)
     {
