@@ -47,7 +47,8 @@ static HWND hwnd, hsearch, hfilter, hwhen, htree, htimeline, hlist, htabs, hdeta
 static HWND hcsum, hclist, hcdetail;          // the CrashForensics tab: summary, findings, the finding's detail
 static HWND hgsearch, hglist, hgdetail;       // the Error codes tab: its search, the codes, the code's text
 static int *ghits, nghits;                    // the codes found (indexes into the glossary)
-static HFONT mono_font;
+static HFONT mono_font, search_font;
+static RECT search_frame, gsearch_frame;    // the search boxes' frames (drawn by the window; the edits sit inside)
 static int view_mode;                         // 0 Events, 1 CrashForensics, 2 Error codes
 static RECT strip_rect;                       // the view strip (Events | CrashForensics)
 static HFONT font, bold_font;
@@ -1881,8 +1882,14 @@ static void make_font(void)
     if (mono_font) DeleteObject(mono_font);
     mono_font = CreateFontIndirectW(&m.lfMessageFont);
     if (hcdetail) SendMessageW(hcdetail, WM_SETFONT, (WPARAM)mono_font, TRUE);
-    HWND ctl[] = { hsearch, hfilter, hwhen, htree, hlist, hdetail, hactions, hcsum, hclist, hgsearch, hglist, hgdetail };
+    SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(m), &m, 0, (UINT)dpi);
+    m.lfMessageFont.lfHeight = m.lfMessageFont.lfHeight * 13 / 10;   // the search boxes: a larger font
+    if (search_font) DeleteObject(search_font);
+    search_font = CreateFontIndirectW(&m.lfMessageFont);
+    HWND ctl[] = { hfilter, hwhen, htree, hlist, hdetail, hactions, hcsum, hclist, hglist, hgdetail };
     for (size_t i = 0; i < sizeof(ctl) / sizeof(ctl[0]); i++) if (ctl[i]) SendMessageW(ctl[i], WM_SETFONT, (WPARAM)font, TRUE);
+    if (hsearch) SendMessageW(hsearch, WM_SETFONT, (WPARAM)search_font, TRUE);
+    if (hgsearch) SendMessageW(hgsearch, WM_SETFONT, (WPARAM)search_font, TRUE);
     if (hactions) SendMessageW(hactions, LB_SETITEMHEIGHT, 0, D(22));
     timeline_theme();
 }
@@ -2001,6 +2008,27 @@ static int strip_at(POINT p)
     return 0;
 }
 
+// A search box: the frame r (drawn by the window), the edit inside it, its text centred in height.
+static void place_search(HWND e, RECT r, RECT *frame)
+{
+    *frame = r;
+    HDC dc = GetDC(e); HGDIOBJ of = SelectObject(dc, search_font);
+    TEXTMETRICW tm; GetTextMetricsW(dc, &tm);
+    SelectObject(dc, of); ReleaseDC(e, dc);
+    int h = tm.tmHeight + D(2), pad = D(10);
+    if (h > r.bottom - r.top - 2) h = r.bottom - r.top - 2;
+    MoveWindow(e, r.left + pad, r.top + (r.bottom - r.top - h) / 2, r.right - r.left - 2 * pad, h, TRUE);
+}
+
+// A drop-down list as tall as the search row.
+static void combo_height(HWND c, int h)
+{
+    RECT w; GetWindowRect(c, &w);
+    int item = (int)SendMessageW(c, CB_GETITEMHEIGHT, (WPARAM)-1, 0);
+    int extra = (w.bottom - w.top) - item;          // the borders
+    if (extra > 0 && extra < h) SendMessageW(c, CB_SETITEMHEIGHT, (WPARAM)-1, h - extra);
+}
+
 static void layout(void)
 {
     RECT rc; GetClientRect(hwnd, &rc);
@@ -2011,13 +2039,15 @@ static void layout(void)
     if (S.hide_left) left = -g;     // hidden: the centre starts at the window's edge
     if (S.hide_right) right = -g;
     int cx = left + g, cw = W - left - right - 2 * g;
-    int sh = D(26), fw = D(170), ww = D(110), aw = D(20);
+    int sh = D(34), fw = D(170), ww = D(120), aw = D(22);
     arrow_left = (RECT){ cx, g, cx + aw, g + sh };
     arrow_right = (RECT){ cx + cw - aw, g, cx + cw, g + sh };
     int sx = cx + aw + g, sw = cw - 2 * aw - 2 * g;   // the search row between the arrows
-    MoveWindow(hsearch, sx, g, sw - fw - ww - 2 * g, sh, TRUE);
+    place_search(hsearch, (RECT){ sx, g, sx + sw - fw - ww - 2 * g, g + sh }, &search_frame);
     MoveWindow(hfilter, sx + sw - fw - ww - g, g, fw, D(400), TRUE);
     MoveWindow(hwhen, sx + sw - ww, g, ww, D(400), TRUE);
+    combo_height(hfilter, sh); combo_height(hwhen, sh);
+    gsearch_frame = (RECT){ 0 };
     ShowWindow(htree, S.hide_left ? SW_HIDE : SW_SHOW);
     ShowWindow(hactions, S.hide_right ? SW_HIDE : SW_SHOW);
     if (!S.hide_left) MoveWindow(htree, 0, 0, left, H, TRUE);
@@ -2034,7 +2064,7 @@ static void layout(void)
     if (view_mode == 2)
     {
         // Error codes: the search, the codes, the code's text
-        MoveWindow(hgsearch, cx, y, cw, sh, TRUE); y += sh + g;
+        place_search(hgsearch, (RECT){ cx, y, cx + cw, y + sh }, &gsearch_frame); y += sh + g;
         int all = H - y, lh2 = clampi(all * 11 / 20, D(100), all - D(100));
         MoveWindow(hglist, cx, y, cw, lh2, TRUE); y += lh2 + g;
         {
@@ -2151,10 +2181,11 @@ static LRESULT list_draw(HWND lv, NMLVCUSTOMDRAW *cd)
 
 static void create_children(void)
 {
-    hsearch = child(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, IDC_SEARCH);
+    hsearch = child(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 0, IDC_SEARCH);   // in a frame the window draws
     SendMessageW(hsearch, EM_SETCUEBANNER, TRUE, (LPARAM)L"Search the events: words, id:4625, level:error, source:, log:, date:today, crash: …  (F1: syntax)");
-    hfilter = child(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 0, IDC_FILTER);
-    hwhen = child(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 0, IDC_WHEN);
+    // drawn here, so that their text is centred in the taller search row
+    hfilter = child(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL, 0, IDC_FILTER);
+    hwhen = child(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL, 0, IDC_WHEN);
     for (int k = 0; k < 6; k++) SendMessageW(hwhen, CB_ADDSTRING, 0, (LPARAM)WhenNames[k]);
     SendMessageW(hwhen, CB_SETCURSEL, (WPARAM)S.when, 0);
     htree = child(WC_TREEVIEWW, L"", WS_TABSTOP | TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS, WS_EX_CLIENTEDGE, IDC_TREE);
@@ -2179,7 +2210,7 @@ static void create_children(void)
     hcdetail = child(L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY, WS_EX_CLIENTEDGE, IDC_CDETAIL);   // wraps
     ShowWindow(hcsum, SW_HIDE); ShowWindow(hclist, SW_HIDE); ShowWindow(hcdetail, SW_HIDE);
     // the Error codes tab
-    hgsearch = child(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, IDC_GSEARCH);
+    hgsearch = child(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 0, IDC_GSEARCH);
     SendMessageW(hgsearch, EM_SETCUEBANNER, TRUE, (LPARAM)L"An error code (5, 0x80070005, -2147024891, C0000005, 0x124) or words (access denied, ERROR_FILE_NOT_FOUND)");
     hglist = child(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS | LVS_SINGLESEL, WS_EX_CLIENTEDGE, IDC_GLIST);
     ListView_SetExtendedListViewStyle(hglist, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
@@ -2367,6 +2398,19 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         FillRect(dc, &status_rect, bg_brush);
         paint_strip(dc);
         {
+            // the search boxes' frames: the box's colour, a line; the accent when it has the focus
+            const RECT *fr[2] = { &search_frame, &gsearch_frame };
+            HWND ed[2] = { hsearch, hgsearch };
+            for (int k = 0; k < 2; k++)
+            {
+                if (fr[k]->right <= fr[k]->left) continue;
+                FillRect(dc, fr[k], edit_brush);
+                HBRUSH b = CreateSolidBrush(GetFocus() == ed[k] ? accent : line_color);
+                FrameRect(dc, fr[k], b);
+                DeleteObject(b);
+            }
+        }
+        {
             // the arrows: ◀ hides the tree (▶ shows it again); ▶ hides the Actions pane (◀ shows it)
             HBRUSH lb2 = CreateSolidBrush(line_color);
             HGDIOBJ of2 = SelectObject(dc, font);
@@ -2396,8 +2440,31 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX: SetTextColor((HDC)wp, fg); SetBkColor((HDC)wp, edit_bg); return (LRESULT)edit_brush;
     case WM_CTLCOLORSTATIC:   // the event pane (read-only)
         SetTextColor((HDC)wp, fg); SetBkColor((HDC)wp, edit_bg); return (LRESULT)edit_brush;
-    case WM_MEASUREITEM: if (wp == IDC_ACTIONS) { ((MEASUREITEMSTRUCT *)lp)->itemHeight = D(22); return TRUE; } break;
+    case WM_MEASUREITEM:
+        if (wp == IDC_ACTIONS || wp == IDC_FILTER || wp == IDC_WHEN) { ((MEASUREITEMSTRUCT *)lp)->itemHeight = D(22); return TRUE; }
+        break;
     case WM_DRAWITEM:
+        if (wp == IDC_FILTER || wp == IDC_WHEN)
+        {
+            // the drop-downs: the text centred in height; in the open list the chosen row in the selection colours
+            DRAWITEMSTRUCT *d = (DRAWITEMSTRUCT *)lp;
+            bool field = (d->itemState & ODS_COMBOBOXEDIT) != 0, sel = (d->itemState & ODS_SELECTED) && !field;
+            COLORREF bk = sel ? (extra_theme ? row_sel : GetSysColor(COLOR_HIGHLIGHT)) : edit_bg;
+            COLORREF tx = sel ? (extra_theme ? row_sel_text : GetSysColor(COLOR_HIGHLIGHTTEXT)) : fg;
+            HBRUSH b = CreateSolidBrush(bk); FillRect(d->hDC, &d->rcItem, b); DeleteObject(b);
+            if (d->itemID != (UINT)-1)
+            {
+                wchar_t t[200] = L"";
+                if (SendMessageW(d->hwndItem, CB_GETLBTEXTLEN, d->itemID, 0) < 200) SendMessageW(d->hwndItem, CB_GETLBTEXT, d->itemID, (LPARAM)t);
+                RECT r = d->rcItem; r.left += D(field ? 4 : 6); r.right -= D(2);
+                HGDIOBJ of = SelectObject(d->hDC, font);
+                SetBkMode(d->hDC, TRANSPARENT); SetTextColor(d->hDC, tx);
+                DrawTextW(d->hDC, t, -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                SelectObject(d->hDC, of);
+            }
+            if ((d->itemState & ODS_FOCUS) && !field) DrawFocusRect(d->hDC, &d->rcItem);
+            return TRUE;
+        }
         if (wp == IDC_ACTIONS)
         {
             DRAWITEMSTRUCT *d = (DRAWITEMSTRUCT *)lp;
@@ -2497,6 +2564,12 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
         if (id == IDC_GSEARCH && code == EN_CHANGE) { glossary_search(); return 0; }
+        if ((id == IDC_SEARCH || id == IDC_GSEARCH) && (code == EN_SETFOCUS || code == EN_KILLFOCUS))
+        {
+            RECT r = id == IDC_SEARCH ? search_frame : gsearch_frame;   // the frame's colour follows the focus
+            InvalidateRect(h, &r, FALSE);
+            return 0;
+        }
         if (id == IDC_FILTER && code == CBN_SELCHANGE)
         {
             int k = (int)SendMessageW(hfilter, CB_GETCURSEL, 0, 0);
