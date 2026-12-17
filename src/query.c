@@ -309,11 +309,13 @@ static Node *and_list(Parser *p, int group);
 // field:value, or a plain word. The value may be a list (a;b;c): any of them.
 #define MAX_TERMS 4096
 
+static Node *unary(Parser *p, int group);
 static Node *term(Parser *p, int group)
 {
     SearchOptions o = p->o;
     if (++p->terms > MAX_TERMS) { if (!p->failed) fail(p, L"The search has too many words (%ls at most).", L"4096"); p->i = p->n; return node(Q_TRUE); }
     // modifiers
+    int nmods = 0;
     for (;;)
     {
         static const wchar_t *const mods[] = { L"case:", L"nocase:", L"ww:", L"noww:", L"regex:", L"diacritics:" };
@@ -327,6 +329,15 @@ static Node *term(Parser *p, int group)
         p->i += (int)wcslen(mods[k]);
         if (k == 0) o.match_case = true; else if (k == 1) o.match_case = false; else if (k == 2) o.whole_word = true;
         else if (k == 3) o.whole_word = false; else if (k == 4) o.regex = true; else o.diacritics = true;
+        nmods++;
+    }
+    if (nmods && p->i < p->n && (p->s[p->i] == '<' || p->s[p->i] == '('))
+    {   // case:<a b>: the modifiers hold for the whole group
+        SearchOptions keep = p->o;
+        p->o = o; p->terms--;
+        Node *g = unary(p, group);
+        p->o = keep;
+        return g;
     }
     // a field
     int f = -1;
@@ -358,8 +369,10 @@ static Node *term(Parser *p, int group)
         p->i += 6;
         bool q; wchar_t *v = word(p, group, &q);
         p->limit = _wtoi(v);
+        bool whole = v[0] != 0;
+        for (const wchar_t *c = v; *c && whole; c++) whole = *c >= '0' && *c <= '9';
         if (!v[0]) fail(p, L"%ls", L"A value is missing: count:");   // as id: or level: alone
-        else if (p->limit <= 0) fail(p, L"Bad count: count:%ls", v);
+        else if (!whole || p->limit <= 0) fail(p, L"Bad count (a whole number from 1): count:%ls", v);
         xfree(v);
         return node(Q_TRUE);
     }
@@ -454,7 +467,7 @@ static Node *and_list(Parser *p, int group)
         skip(p);
         if (p->i >= p->n || p->failed) break;
         if (group && (p->s[p->i] == '>' || p->s[p->i] == ')')) break;
-        if (keyword(p, L"AND")) continue;
+        if (keyword(p, L"AND") || keyword(p, L"OR")) continue;   // one with nothing before it (still being typed) is left out
         int before = p->i;
         add_kid(all, or_list(p, group));
         if (p->i == before) p->i++;   // a character no rule takes ('|' alone): skipped

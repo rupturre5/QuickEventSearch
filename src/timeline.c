@@ -604,6 +604,14 @@ static LRESULT CALLBACK timeline_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_RBUTTONUP: { POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) }; ClientToScreen(h, &pt); notify(TLN_MENU, 0, 0, pt); return 0; }
+    case WM_CONTEXTMENU:
+        if (lp == -1)
+        {   // the Menu key or Shift+F10: the menu at the chart's top left corner
+            RECT rc; GetClientRect(h, &rc);
+            POINT pt = { rc.left + 20, rc.top + 20 }; ClientToScreen(h, &pt);
+            notify(TLN_MENU, 0, 0, pt);
+        }
+        return 0;   // a mouse right-click is shown on WM_RBUTTONUP
     case WM_KEYDOWN:
         if (wp == VK_ESCAPE && T.picking) { T.picking = false; InvalidateRect(h, NULL, FALSE); return 0; }
         if (wp == VK_ESCAPE && T.shi) { POINT pt = { 0, 0 }; timeline_set_range(0, 0); notify(TLN_RANGE, 0, 0, pt); return 0; }

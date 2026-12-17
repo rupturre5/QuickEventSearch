@@ -409,8 +409,10 @@ static void f_ok(void)
         if (blank(wf[i].name)) continue;
         list_select(i); f_load(); f_store();
         if (GetWindowTextLengthW(item(ID_ERR)) > 0)
-        {
-            MessageBoxW(dlg, L"This filter has a problem (in red). Correct it, or delete the filter.", dlg_title(), MB_OK | MB_ICONWARNING);
+        {   // the message says which filter and what (the red line shows it too)
+            wchar_t e[300], m[500]; GetDlgItemTextW(dlg, ID_ERR, e, 300);
+            swprintf(m, 500, L"The filter \"%ls\" has a problem:\n\n%ls\n\nCorrect it, or delete the filter.", wf[i].name, e);
+            MessageBoxW(dlg, m, dlg_title(), MB_OK | MB_ICONWARNING);
             return;
         }
     }
@@ -453,7 +455,7 @@ static void f_command(int id, int code)
             if (builtin)
             {
                 wchar_t q[300]; swprintf(q, 300, L"\"%ls\" is a built-in filter: its macro %ls: will not work any more.\n\nRestore defaults brings it back. Delete it?", wf[i].name, wf[i].macro);
-                if (MessageBoxW(dlg, q, L"Organize filters", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) break;
+                if (MessageBoxW(dlg, q, dlg_title(), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) break;
             }
             f_drop(i); f_fill(); f_load();
         }
@@ -1049,7 +1051,11 @@ static void a_command(int id, int code)
 {
     switch (id)
     {
-    case IDOK: a_result = a_build(); done = true; break;
+    case IDOK:
+        a_update();
+        if (GetWindowTextLengthW(item(ID_ERR)) > 0)   // in red: not applied (as Add to filters)
+        { MessageBeep(MB_ICONWARNING); SetFocus(item(IDOK)); break; }
+        a_result = a_build(); done = true; break;
     case IDCANCEL: done = true; break;
     case ID_CLEAR:
         loading = true;

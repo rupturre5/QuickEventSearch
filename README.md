@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.7.6
+## Status: 1.7.7
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -113,8 +113,12 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   crash (User =, ClientMachine = and the like); the guide and the syntax window describe operators left out while
   typing, the 4096-word limit and count:, and quote their regex examples with |. An open Event Properties keeps
   following its event when the live index tidies itself. A settings.json that cannot be read is kept as settings.bad.json
-  (its filters and bookmarks are not lost at the next save).
-- **Tests:** `build-native.cmd test`: 138 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+  (its filters and bookmarks are not lost at the next save). Add to filters' warnings carry its own title.
+- **Since 1.7.7:** a modifier holds for a whole group, as the guide says (`case:<Error Windows>`,
+  `ww:(disk | error)`); `count:` takes only a whole number; an `OR` with nothing before it is left out; the
+  CrashForensics view masks account SIDs (S-1-5-21-…) too; the Menu key or Shift+F10 opens the timeline's menu. Organize / Add to filters' refusal names the filter and its problem; Filter Current Log
+  does not apply a search shown in red.
+- **Tests:** `build-native.cmd test`: 143 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan

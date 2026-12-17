@@ -104,6 +104,11 @@ int main(void)
     expect(s, L"started ||", 1);                 // an empty side of | is not "or anything"
     expect(s, L"| started", 1);
     expect(s, L"started || spooler", 2);
+    expect(s, L"case:<Spooler service>", 1);     // a modifier holds for a whole group
+    expect(s, L"case:<spooler>", 0);
+    expect(s, L"case:(Spooler | NOTHERE)", 1);
+    expect(s, L"count:3abc", -1);
+    expect(s, L"OR spooler", 1);
     {   // 500000 words: refused quickly (at most 4096), with little memory
         wchar_t *big = xmalloc(1000001 * sizeof(wchar_t));
         for (int i = 0; i < 1000000; i += 2) { big[i] = 'a'; big[i + 1] = ' '; }

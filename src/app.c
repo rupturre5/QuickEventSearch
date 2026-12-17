@@ -1604,6 +1604,13 @@ static void mask_names(wchar_t *s)
             if (s[i + len] == '\\') { len++; while (s[i + len] && !iswspace(s[i + len]) && s[i + len] != ';' && s[i + len] != ',' && s[i + len] != '"') len++; }
             mask_run(s, i, len);
         }
+    // a SID of an account (S-1-5-21-a-b-c-rid): "S-1-5-21-…"
+    for (int i = 0; s[i]; i++)
+        if (!_wcsnicmp(s + i, L"S-1-5-21-", 9) && (i == 0 || !iswalnum(s[i - 1])))
+        {
+            int len = 0; while (iswdigit(s[i + 9 + len]) || s[i + 9 + len] == '-') len++;
+            if (len) mask_run(s, i + 9, len);
+        }
     static const wchar_t *const Keys[] = { L"User = ", L"User: ", L"ClientMachine = ", L"Computer = ", L"Account Name: ", L"Account Name:\t", L"UserName = ", L"User Name: " };
     for (int k = 0; k < (int)(sizeof(Keys) / sizeof(*Keys)); k++)
     {
