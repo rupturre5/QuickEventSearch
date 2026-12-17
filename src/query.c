@@ -101,8 +101,11 @@ static wchar_t *word(Parser *p, int group, bool *quoted)
 {
     WBuf b; wb_init(&b);
     *quoted = false;
-    while (p->i < p->n && !at_end_of_term(p, group))
+    int depth = 0;   // ( opened inside the word: its ) belongs to the word, not to the group around it (regex:<pipe(line)>)
+    while (p->i < p->n && (depth > 0 && (p->s[p->i] == ')' || p->s[p->i] == '|') ? true : !at_end_of_term(p, group)))
     {
+        if (p->s[p->i] == '(' && b.len > 0) depth++;
+        else if (p->s[p->i] == ')' && depth > 0) depth--;
         if (p->s[p->i] == '"')
         {
             *quoted = true; p->i++;

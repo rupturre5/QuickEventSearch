@@ -107,6 +107,9 @@ int main(void)
     expect(s, L"case:<Spooler service>", 1);     // a modifier holds for a whole group
     expect(s, L"case:<spooler>", 0);
     expect(s, L"case:(Spooler | NOTHERE)", 1);
+    expect(s, L"regex:<Spool(er)>", 1);           // a ( inside a word keeps its ) and | in the word
+    expect(s, L"regex:<Spool(er|xx)>", 1);
+    expect(s, L"<spool(er)>", 0);                 // not a regex: the word as written
     expect(s, L"count:3abc", -1);
     expect(s, L"OR spooler", 1);
     {   // 500000 words: refused quickly (at most 4096), with little memory
@@ -356,6 +359,8 @@ int main(void)
         check(bc, "0x124 is the bug check WHEA_UNCORRECTABLE_ERROR");
         n = err_find(L"access_denied", hits, 64);
         check(n > 3, "a name part finds codes");
+        n = err_find(L"e_fail", hits, 64);
+        check(n > 1 && !strcmp(err_get(hits[0])->name, "E_FAIL"), "a code's exact name comes first");
         int w = -1; n = err_find(L"0x5", hits, 64);
         for (int k = 0; k < n; k++) if (err_get(hits[k])->kind == ERR_WIN32) w = hits[k];
         check(w >= 0 && err_desc(w)[0], "Windows describes ERROR_ACCESS_DENIED");

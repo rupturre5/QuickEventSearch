@@ -230,6 +230,12 @@ static bool name_has(const char *name, const wchar_t *needle)
     return has(w, needle);
 }
 
+static bool name_is(const char *name, const wchar_t *w)   // the same name, case aside
+{
+    for (; *name && *w; name++, w++) if (towlower((wchar_t)*name) != towlower(*w)) return false;
+    return !*name && !*w;
+}
+
 int err_find(const wchar_t *query, int *out, int cap)
 {
     wchar_t tok[16][64]; int nt = 0;
@@ -272,8 +278,15 @@ int err_find(const wchar_t *query, int *out, int cap)
         }
         return found;
     }
+    // a code named exactly as typed first (e_fail: E_FAIL), then every code with all the words
+    int exact_at = -1;
+    if (nt == 1)
+        for (int i = 0; i < NERRCODES && exact_at < 0; i++) if (name_is(ErrCodes[i].name, tok[0])) exact_at = i;
+    for (int i = 0; i < NERRCODES && exact_at >= 0 && found < cap; i++)
+        if (name_is(ErrCodes[i].name, tok[0])) out[found++] = i;   // the same name in several families
     for (int i = 0; i < NERRCODES && found < cap; i++)
     {
+        if (exact_at >= 0 && name_is(ErrCodes[i].name, tok[0])) continue;
         bool all = true;
         for (int k = 0; k < nt && all; k++) all = name_has(ErrCodes[i].name, tok[k]) || has(err_desc(i), tok[k]);
         if (all) out[found++] = i;
