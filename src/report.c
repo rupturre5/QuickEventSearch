@@ -86,9 +86,27 @@ bool report_timeline(const ReportInfo *ri, const wchar_t *path, bool pdf, wchar_
         if (!first || t < first) first = t;
         if (t > last) last = t;
     }
+    // the bars and the heat map from the events of the report (the time range chosen), with the timeline's bar size
     int64_t b0, bin; int (*bins)[3];
-    int nb = timeline_bins(&b0, &bin, &bins);
-    int heat[7][24]; timeline_heat(heat);
+    { int (*tb)[3]; timeline_bins(&b0, &bin, &tb); xfree(tb); }
+    if (bin <= 0) bin = 3600LL * 10000000;
+    while (first && (last - first) / bin > 2000) bin *= 2;   // a bar size the range allows
+    b0 = first ? first - first % bin : 0;
+    int nb = first ? (int)((last - b0) / bin) + 1 : 0;
+    bins = xcalloc((size_t)(nb ? nb : 1), sizeof(*bins));
+    int heat[7][24]; memset(heat, 0, sizeof(heat));
+    for (int k = 0; k < ri->nhits; k++)
+    {
+        int e = ri->hits[k];
+        if (e >= s->n) continue;
+        int l = s->level[e], c = l == 1 || l == 2 ? 0 : l == 3 ? 1 : 2;
+        int64_t t = s->time[e];
+        int i = (int)((t - b0) / bin);
+        if (i >= 0 && i < nb) bins[i][c]++;
+        FILETIME u = { (DWORD)t, (DWORD)(t >> 32) }, lt; SYSTEMTIME st;
+        FileTimeToLocalFileTime(&u, &lt); FileTimeToSystemTime(&lt, &st);
+        heat[(st.wDayOfWeek + 6) % 7][st.wHour]++;   // Monday first, as the timeline
+    }
     int nsrc, nid, nlog;
     Count *src = tally(s, ri->hits, ri->nhits, 0, &nsrc), *ids = tally(s, ri->hits, ri->nhits, 1, &nid), *logs = tally(s, ri->hits, ri->nhits, 2, &nlog);
     // the busiest bins

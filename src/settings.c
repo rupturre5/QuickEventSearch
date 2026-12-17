@@ -156,7 +156,8 @@ void settings_load(AppSettings *s)
     s->win_x = (int)jnum(o, L"WindowX", -1); s->win_y = (int)jnum(o, L"WindowY", -1);
     s->win_w = (int)jnum(o, L"WindowWidth", 1280); s->win_h = (int)jnum(o, L"WindowHeight", 800);
     s->maximized = jbool(o, L"Maximized", false);
-    s->left_w = (int)jnum(o, L"TreeWidth", 270); s->right_w = (int)jnum(o, L"ActionsWidth", 210);
+    { double lw = jnum(o, L"TreeWidth", 270), rw = jnum(o, L"ActionsWidth", 210);   // a hand-edited size within reason
+      s->left_w = lw >= 80 && lw <= 2000 ? (int)lw : 270; s->right_w = rw >= 80 && rw <= 2000 ? (int)rw : 210; }
     s->detail_pct = (int)jnum(o, L"EventPanePercent", 40);
     if (s->detail_pct < 10 || s->detail_pct > 80) s->detail_pct = 40;
     s->hide_left = jbool(o, L"HideTree", false); s->hide_right = jbool(o, L"HideActions", false);

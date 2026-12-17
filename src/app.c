@@ -38,7 +38,7 @@ enum {
     CMD_FILTER_SOURCE, CMD_FILTER_ID, CMD_AROUND, CMD_LOG_PROPS, CMD_CLEAR_LOG, CMD_SAVE_LOG, CMD_OPEN_SAVED, CMD_EXPORT_CSV, CMD_EXPORT_XML, CMD_REMOVE_SAVED, CMD_GUIDE, CMD_REPORT, CMD_CRASH, CMD_CRASH_DUMP, CMD_TOGGLE_LEFT, CMD_TOGGLE_RIGHT, CMD_CRASH_FOLDER, CMD_CRASH_SYMBOLS, CMD_CRASH_PDF, CMD_CRASH_CSV, CMD_VIEW_EVENTS, CMD_VIEW_CRASH, CMD_VIEW_CODES, CMD_CODE_DOCS, CMD_CODE_COPY, CMD_CODE_LOOKUP, CMD_STRIP_MORE,
     CMD_THEME = 1900, CMD_CHART = 1110, CMD_WHEN = 1120, CMD_COLUMN = 1200, CMD_SORT = 1230, CMD_FILTER = 1300, CMD_BOOKMARK = 1500, CMD_LAST = 1999,
 };
-enum { WM_APP_CHANNELS = WM_APP + 1, WM_APP_INDEX, WM_APP_SHOW, WM_APP_QUIT, WM_APP_RESULTS, WM_APP_TRAY, WM_APP_SAVED, WM_APP_CRASH };
+enum { WM_APP_CHANNELS = WM_APP + 1, WM_APP_INDEX, WM_APP_SHOW, WM_APP_QUIT, WM_APP_RESULTS, WM_APP_TRAY, WM_APP_SAVED, WM_APP_CRASH, WM_APP_FOCUS };
 enum { TIMER_POLL = 1, TIMER_COMMIT };
 enum { SPLIT_NONE = -1, SPLIT_LEFT, SPLIT_RIGHT, SPLIT_TIMELINE, SPLIT_DETAIL, SPLIT_COUNT };
 
@@ -86,6 +86,7 @@ static wchar_t **scope; static int nscope; static bool scoped;   // the logs the
 static wchar_t *scope_log;                        // the log chosen in the tree, when it is one log
 static bool scope_saved;                          // ... and it is a saved log (.evtx) opened
 static wchar_t **saved_names; static int nsaved;  // the saved logs opened ("Saved: name.evtx"), in the tree
+static bool around_view;   // "Events around this one" shown (its time range set, its empty search not kept for Back)
 static uint64_t around_rec; static int around_ch = -1;   // Events around this one: the event to select
 static HTREEITEM menu_item;                       // the tree item a context menu is for
 
@@ -671,6 +672,7 @@ static void commit_search(void)
     nav = xrealloc(nav, ((size_t)nnav + 1) * sizeof(wchar_t *));
     nav[nnav++] = wdup(t);
     navpos = nnav - 1;
+    around_view = false;
     if (S.history_enabled) { history_add(&hist, &nhist, t); history_save(hist, nhist); }
     xfree(t);
 }
@@ -679,6 +681,13 @@ static void go(int delta)
 {
     commit_search();
     int to = navpos + delta;
+    if (around_view)
+    {   // Back from "Events around this one": the search it was opened from, without its time range
+        around_view = false;
+        range_lo = range_hi = 0; timeline_set_range(0, 0);
+        if (delta < 0) to = navpos;
+        if (to < 0 || to >= nnav) { search(); return; }   // nothing to go back to: the range only is gone
+    }
     if (to < 0 || to >= nnav) return;
     navpos = to;
     set_search(nav[navpos]);
@@ -928,6 +937,11 @@ static void draw_action(DRAWITEMSTRUCT *d)
     if (head && d->itemID) { RECT l = { d->rcItem.left + D(4), d->rcItem.top + D(1), d->rcItem.right - D(4), d->rcItem.top + D(2) }; HBRUSH lb = CreateSolidBrush(line_color); FillRect(d->hDC, &l, lb); DeleteObject(lb); }
     DrawTextW(d->hDC, Actions[d->itemID].text, -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     SelectObject(d->hDC, of);
+    if (sel && GetFocus() == d->hwndItem)
+    {   // the keyboard is here: a frame round the action, visible in every theme
+        RECT f = d->rcItem; InflateRect(&f, -D(1), -D(1));
+        HBRUSH fb = CreateSolidBrush(dark ? accent : RGB(0, 90, 200)); FrameRect(d->hDC, &f, fb); DeleteObject(fb);
+    }
 }
 
 // ------------------------------------------------------------------ columns and sorting
@@ -1355,7 +1369,7 @@ static void events_around(void)
     if (e < 0) return;
     AcquireSRWLockShared(&lock);
     int64_t t = store->time[e];
-    around_rec = store->record[e]; around_ch = store->channel[e];
+    around_rec = store->record[e]; around_ch = store->channel[e]; around_view = true;
     ReleaseSRWLockShared(&lock);
     range_lo = t - 5LL * 60 * 10000000; range_hi = t + 5LL * 60 * 10000000 + 1;
     timeline_set_range(range_lo, range_hi);
@@ -1921,7 +1935,11 @@ static void command(int id)
     case CMD_STRIP_MORE: strip_more_menu(); break;
     case CMD_TOGGLE_LEFT: case CMD_TOGGLE_RIGHT:
         if (id == CMD_TOGGLE_LEFT) S.hide_left = !S.hide_left; else S.hide_right = !S.hide_right;
-        layout(); build_menu(); save_settings();
+        {
+            HWND f = GetFocus();
+            layout(); build_menu(); save_settings();
+            if (f && (!IsWindowVisible(f) || f == hwnd)) SetFocus(view_mode == 2 ? hglist : view_mode == 1 ? hclist : nhits ? hlist : hsearch);   // the pane hidden had the focus
+        }
         break;
     case CMD_CRASH_DUMP: analyze_crashes(1); break;
     case CMD_GUIDE:
@@ -2563,6 +2581,13 @@ static LRESULT CALLBACK search_proc(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_P
     if (msg == WM_KEYDOWN)
     {
         int n = ListView_GetItemCount(hlist), r = selected_row();
+        if (view_mode && (w == VK_DOWN || w == VK_NEXT))
+        {   // in CrashForensics or Error codes the list below is that view's
+            HWND lv = view_mode == 1 ? hclist : hglist;
+            if (ListView_GetItemCount(lv)) { if (ListView_GetNextItem(lv, -1, LVNI_SELECTED) < 0) ListView_SetItemState(lv, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED); SetFocus(lv); }
+            return 0;
+        }
+        if (view_mode && w == VK_RETURN) set_view(0);   // the search box searches the events: show them
         switch (w)
         {
         case VK_DOWN: case VK_NEXT: if (n) { select_row(r < 0 ? 0 : r + 1 < n ? r + 1 : r); SetFocus(hlist); } return 0;
@@ -2590,11 +2615,38 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     if (msg == taskbar_created && taskbar_created) { tray_add(); return 0; }
     switch (msg)
     {
+    case WM_ACTIVATE:
+        {   // the control that had the focus gets it back when the window is active again (Alt+Tab, a dialog closed)
+            static HWND keep;
+            if (LOWORD(wp) == WA_INACTIVE) { HWND f = GetFocus(); if (f && IsChild(h, f)) keep = f; }
+            else if (!HIWORD(wp))
+            {
+                HWND f = keep && IsWindow(keep) && IsWindowVisible(keep) && IsWindowEnabled(keep) ? keep : view_mode == 2 ? hgsearch : view_mode == 1 ? hclist : nhits ? hlist : hsearch;
+                PostMessageW(h, WM_APP_FOCUS, 0, (LPARAM)f);   // after the activation is done (a focus set during it may not stay)
+            }
+        }
+        return DefWindowProcW(h, msg, wp, lp);
+    case WM_APP_FOCUS:
+        if (GetActiveWindow() == h && IsWindow((HWND)lp) && IsChild(h, (HWND)lp) && (!GetFocus() || GetFocus() == h)) SetFocus((HWND)lp);
+        return 0;
     case WM_VKEYTOITEM:
         // the Actions pane: the arrow keys only move; Enter or Space runs the item reached (on purpose, never by passing over it)
         if ((HWND)lp == hactions && (LOWORD(wp) == VK_RETURN || LOWORD(wp) == VK_SPACE))
         { if (SendMessageW(hactions, LB_GETCURSEL, 0, 0) >= 0) run_action(); return -2; }
-        if ((HWND)lp == hactions) actions_key = true;   // an arrow, Home, End…: the selection moves, nothing runs
+        if ((HWND)lp == hactions)
+        {
+            // an arrow, Home, End, Page: the selection moves over the actions (never onto a heading), nothing runs
+            int k = LOWORD(wp), cur = (int)SendMessageW(hactions, LB_GETCURSEL, 0, 0), to = -1;
+            int dir = k == VK_UP || k == VK_PRIOR || k == VK_END ? -1 : 1;
+            if (k == VK_HOME) { cur = -1; dir = 1; }
+            else if (k == VK_END) cur = NACTIONS;
+            else if (k != VK_UP && k != VK_DOWN && k != VK_PRIOR && k != VK_NEXT) return -1;
+            int steps = k == VK_PRIOR || k == VK_NEXT ? 5 : 1;
+            for (int i = cur + dir; i >= 0 && i < NACTIONS; i += dir)
+                if (Actions[i].cmd) { to = i; if (--steps == 0) break; }
+            if (to >= 0) { actions_key = true; SendMessageW(hactions, LB_SETCURSEL, (WPARAM)to, 0); actions_key = false; }
+            return -2;
+        }
         return -1;
     case WM_CREATE:
         hwnd = h;
@@ -2819,6 +2871,8 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             if (k >= 0 && k < 6) command(CMD_WHEN + k);
             return 0;
         }
+        if (id == IDC_ACTIONS && code == LBN_SETFOCUS && SendMessageW(hactions, LB_GETCURSEL, 0, 0) < 0 && !(GetKeyState(VK_LBUTTON) & 0x8000))
+        { for (int i = 0; i < NACTIONS; i++) if (Actions[i].cmd) { SendMessageW(hactions, LB_SETCURSEL, (WPARAM)i, 0); break; } return 0; }   // reached by Tab: the first action shows where the keys are
         if (id == IDC_ACTIONS && code == LBN_KILLFOCUS) { SendMessageW(hactions, LB_SETCURSEL, (WPARAM)-1, 0); return 0; }   // a click later always changes it
         if (id == IDC_ACTIONS && code == LBN_SELCHANGE && actions_key)
         {

@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.7.2
+## Status: 1.7.3
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -91,6 +91,14 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   crash reports carry no names; Event Properties steps with Ctrl+↑ / Ctrl+↓ and its "k of N" follows the list;
   a hidden start keeps the window maximized; the timeline's drag stops at the chart's edge; Enter works in the search
   box, the event list and the Actions pane.
+- **Since 1.7.2:** a bookmark that does not keep the search can be saved (it crashed before) and leaves the search as
+  it is; Tab reaches every pane and leaves multi-line texts; focus returns after a dialog; Enter / Down go from the
+  Error codes and History search boxes to their lists.
+- **Since 1.7.3:** the timeline report's bars, busiest periods and hours count only the events of its time range; the
+  Actions pane shows where the keyboard is and its keys skip the headings; the focus comes back after Alt+Tab, a
+  message box or the syntax window, and moves on when its pane is hidden; in CrashForensics or Error codes, Down in
+  the search box goes to that view's list and Enter shows the events found; Back from "Events around this one"
+  returns to the search it came from.
 - **Tests:** `build-native.cmd test`: 124 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
