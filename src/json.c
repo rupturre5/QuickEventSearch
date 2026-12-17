@@ -123,7 +123,7 @@ JVal *json_read_file(const wchar_t *path)
 }
 
 JVal *jnew(JType t) { JVal *v = xcalloc(1, sizeof(JVal)); v->t = t; return v; }
-JVal *jstr_new(const wchar_t *s) { JVal *v = jnew(J_STR); v->s = wdup(s); return v; }
+JVal *jstr_new(const wchar_t *s) { JVal *v = jnew(J_STR); v->s = wdup(s ? s : L""); return v; }   // NULL (an unset text) is ""
 JVal *jbool_new(bool b) { JVal *v = jnew(J_BOOL); v->b = b; return v; }
 JVal *jnum_new(double n) { JVal *v = jnew(J_NUM); v->n = n; return v; }
 

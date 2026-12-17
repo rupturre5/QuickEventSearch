@@ -194,7 +194,7 @@ void settings_load(AppSettings *s)
         if (b->t != J_OBJ || !jstr(b, L"Name", NULL)) continue;
         s->bookmarks = xrealloc(s->bookmarks, ((size_t)s->nbookmarks + 1) * sizeof(Bookmark));
         Bookmark *k = &s->bookmarks[s->nbookmarks++];
-        k->name = wdup(jstr(b, L"Name", L"")); k->search = wdup(jstr(b, L"Search", L"")); k->filter = wdup(jstr(b, L"Filter", L""));
+        k->name = wdup(jstr(b, L"Name", L"")); k->search = jstr(b, L"Search", NULL) ? wdup(jstr(b, L"Search", NULL)) : NULL; k->filter = wdup(jstr(b, L"Filter", L""));
         k->sort = column_from(jstr(b, L"Sort", L"")); k->desc = jbool(b, L"SortDescending", true);
     }
     jfree(o);
@@ -249,7 +249,7 @@ bool settings_save(const AppSettings *s, wchar_t *err, int errcap)
     {
         JVal *b = jnew(J_OBJ);
         const Bookmark *k = &s->bookmarks[i];
-        jadd(b, L"Name", jstr_new(k->name)); jadd(b, L"Search", jstr_new(k->search)); jadd(b, L"Filter", jstr_new(k->filter ? k->filter : L""));
+        jadd(b, L"Name", jstr_new(k->name)); if (k->search) jadd(b, L"Search", jstr_new(k->search));   /* none: the bookmark leaves the search as it is */ jadd(b, L"Filter", jstr_new(k->filter ? k->filter : L""));
         if (k->sort >= 0 && k->sort < COL_COUNT) { jadd(b, L"Sort", jstr_new(ColumnNames[k->sort])); jadd(b, L"SortDescending", jbool_new(k->desc)); }
         jadd(bl, NULL, b);
     }

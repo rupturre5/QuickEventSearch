@@ -44,9 +44,37 @@ static HFONT font_like(int points, bool bold, const wchar_t *face)
     return CreateFontIndirectW(&lf);
 }
 
+// A multi-line edit in a dialog lets Tab move on and Enter press the default button (it would keep every key).
+static LRESULT CALLBACK no_trap(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR ref)
+{
+    (void)id; (void)ref;
+    if (msg == WM_GETDLGCODE) return DefSubclassProc(h, msg, wp, lp) & ~(LRESULT)DLGC_WANTALLKEYS;
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(h, no_trap, 0);
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
+// An edit above a list: Down moves into the list (its first row selected when none is). ref: the list's id.
+static LRESULT CALLBACK down_to_list(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR ref)
+{
+    (void)id;
+    if (msg == WM_KEYDOWN && wp == VK_DOWN)
+    {
+        HWND lv = GetDlgItem(GetParent(h), (int)ref);
+        if (lv && ListView_GetItemCount(lv) > 0)
+        {
+            if (ListView_GetNextItem(lv, -1, LVNI_SELECTED) < 0) ListView_SetItemState(lv, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+            SetFocus(lv);
+            return 0;
+        }
+    }
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(h, down_to_list, 0);
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
 static HWND add_to(HWND parent, const wchar_t *cls, const wchar_t *text, DWORD style, int x, int y, int w, int h, int id)
 {
     HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, D(x), D(y), D(w), D(h), parent, (HMENU)(INT_PTR)id, GetModuleHandleW(NULL), NULL);
+    if (!wcscmp(cls, L"EDIT") && (style & ES_MULTILINE)) SetWindowSubclass(c, no_trap, 0, 0);
     SendMessageW(c, WM_SETFONT, (WPARAM)th->font, FALSE);
     if (th->dark)
     {
@@ -165,6 +193,7 @@ static void run_modal(HWND owner, HWND focus)
 {
     if (modal_running) return;   // a tray command during a modal would re-enter the pump and corrupt the dialog state
     modal_running = true;
+    HWND back = GetFocus();   // the control that had the focus gets it back when the dialog closes
     EnableWindow(owner, FALSE);
     ShowWindow(dlg, SW_SHOW);
     SetFocus(focus ? focus : dlg);
@@ -183,6 +212,7 @@ static void run_modal(HWND owner, HWND focus)
     dlg = NULL; on_command = NULL; on_notify = NULL;
     DeleteObject(bold_font); DeleteObject(mono_font);
     SetForegroundWindow(owner);
+    if (back && IsWindow(back) && IsWindowVisible(back)) SetFocus(back);
     modal_running = false;
 }
 
@@ -710,7 +740,12 @@ static void h_command(int id, int code)
     case ID_HFILTER: if (code == EN_CHANGE) h_fill(); break;
     case ID_KEEP: if (code == BN_CLICKED) { hs->history_enabled = is_checked(ID_KEEP); save_settings(hs); } break;
     case ID_CLEAR: history_clear(hh, hn); history_save(NULL, 0); h_fill(); break;
-    case IDOK: if (GetFocus() == item(ID_LV)) h_choose(); break;   // Enter on a row
+    case IDOK:
+        // Enter on a row, or in the filter box: the row chosen (the first one shown when none is)
+        if (GetFocus() == item(ID_HFILTER) && ListView_GetNextItem(item(ID_LV), -1, LVNI_SELECTED) < 0)
+            ListView_SetItemState(item(ID_LV), 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        if (GetFocus() == item(ID_LV) || GetFocus() == item(ID_HFILTER)) h_choose();
+        break;
     case IDCANCEL: done = true; break;
     }
 }
@@ -728,6 +763,7 @@ wchar_t *dlg_history(HWND owner, const Theme *t, AppSettings *s, HistItem **h, i
     check(L"Keep search history", s->history_enabled, 10, 10, 200, ID_KEEP);
     button(L"Clear", 216, 6, 84, ID_CLEAR);
     HWND f = edit(L"", 10, 42, 540, ID_HFILTER);
+    SetWindowSubclass(f, down_to_list, 0, ID_LV);   // Down goes to the searches
     SendMessageW(f, EM_SETCUEBANNER, TRUE, (LPARAM)L"Filter history");
     HWND lv = add(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 10, 72, 540, 338, ID_LV);
     ListView_SetExtendedListViewStyle(lv, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);

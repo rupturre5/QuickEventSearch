@@ -500,7 +500,7 @@ static void show_status(void)
         if (it.hItem) TreeView_GetItem(htree, &it);
         if (name[0]) { wchar_t t[140]; swprintf(t, 140, L"  ·  in %ls", name); if (wcslen(fl) + wcslen(t) < 120) wcscat_s(fl, 120, t); }
     }
-    status(L"%ls events found in %.0f ms%ls%ls  ·  %ls events in %ls logs indexed%ls", found, search_ms, fl, rng, total, logs, idx);
+    status(nhits == 1 ? L"%ls event found in %.0f ms%ls%ls  ·  %ls events in %ls logs indexed%ls" : L"%ls events found in %.0f ms%ls%ls  ·  %ls events in %ls logs indexed%ls", found, search_ms, fl, rng, total, logs, idx);
 }
 
 static void prop_retitle(void);
@@ -1209,7 +1209,8 @@ static void open_bookmark(int i)
     if (b->filter && b->filter[0])
         for (int k = 0; k < S.nfilters; k++) if (!wcscmp(S.filters[k].name, b->filter)) { S.filter = k; SendMessageW(hfilter, CB_SETCURSEL, (WPARAM)k, 0); }
     if (b->sort >= 0 && b->sort < COL_COUNT) { S.sort = b->sort; S.sort_desc = b->desc; sort_arrow(); }
-    set_search(b->search ? b->search : L"");
+    if (b->search) set_search(b->search);   // a bookmark that did not keep the search leaves it as it is
+    else search();                          // (its filter or sort still apply)
     commit_search();
     build_menu();
 }
@@ -1564,7 +1565,19 @@ static void events_near(int64_t t, WBuf *b)
         wchar_t when[32], line[400]; evt_format_time(store->time[e], when, 32);
         const wchar_t *m = store_str(store, store->message[e]);
         int ml = 0; while (m[ml] && m[ml] != '\r' && m[ml] != '\n' && ml < 140) ml++;
-        swprintf(line, 400, L"%ls  %-8ls %-36.36ls %5u  %.*ls\r\n", when + 11, evt_level_name(store->level[e]), store_str(store, store->provider[e]), store->id[e], ml, m);
+        // the first line of the message, with no account name (C:\Users\<name>\… becomes C:\Users\…\…)
+        wchar_t msg[160]; int k = 0;
+        for (int j = 0; j < ml && k < 150; j++)
+        {
+            msg[k++] = m[j];
+            if (j >= 6 && !_wcsnicmp(m + j - 6, L"\\Users\\", 7))
+            {
+                int e2 = j + 1; while (e2 < ml && m[e2] != '\\' && m[e2] != ' ' && m[e2] != '"') e2++;
+                if (e2 > j + 1) { msg[k++] = 0x2026; j = e2 - 1; }
+            }
+        }
+        msg[k] = 0;
+        swprintf(line, 400, L"%ls  %-8ls %-36.36ls %5u  %ls\r\n", when + 11, evt_level_name(store->level[e]), store_str(store, store->provider[e]), store->id[e], msg);
         wb_add(b, line);
     }
     ReleaseSRWLockShared(&lock);
@@ -1715,6 +1728,8 @@ static void code_copy(void)
     int i = code_selected();
     if (i < 0) return;
     WBuf b; wb_init(&b); err_text(i, &b);
+    wchar_t url[300]; err_doc_url(i, url, 300);   // as the pane shows it
+    wb_add(&b, L"\r\nMicrosoft's documentation: "); wb_add(&b, url); wb_add(&b, L"\r\n");
     copy_text(b.s);
     wb_free(&b);
     status(L"Copied.");
@@ -1766,7 +1781,8 @@ static void set_view(int k)
     InvalidateRect(hwnd, NULL, TRUE);
     if (k == 1 && !crash_report && !crash_running) analyze_crashes(0);
     if (k == 2) { if (!ghits) glossary_search(); SetFocus(hgsearch); }
-    if (k == 0) show_status();
+    if (k == 1) SetFocus(hclist);
+    if (k == 0) { SetFocus(nhits && selected_row() >= 0 ? hlist : hsearch); show_status(); }
     if (k == 2 && ghits) show_status();
 }
 
@@ -2342,6 +2358,15 @@ static LRESULT list_draw(HWND lv, NMLVCUSTOMDRAW *cd)
 
 // A search box's hint while it is empty, in the theme's dim colour (the system's hint is a fixed gray that some
 // themes hide).
+// A read-only multi-line pane lets Tab and Enter go on to the window (it would keep every key).
+static LRESULT CALLBACK pane_keys(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR ref)
+{
+    (void)id; (void)ref;
+    if (msg == WM_GETDLGCODE) return DefSubclassProc(h, msg, wp, lp) & ~(LRESULT)DLGC_WANTALLKEYS;
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(h, pane_keys, 0);
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
 static LRESULT CALLBACK cue_edit(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR ref)
 {
     (void)id;
@@ -2384,10 +2409,10 @@ static void create_children(void)
     SetWindowSubclass(hlist, header_text, 0, 0);
     ListView_SetImageList(hlist, level_icons(), LVSIL_SMALL);
     htabs = child(TABS_CLASS, L"", 0, 0, IDC_TABS);
-    hdetail = child(L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, WS_EX_CLIENTEDGE, IDC_DETAIL);
-    hactions = child(L"LISTBOX", L"", WS_VSCROLL | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | LBS_WANTKEYBOARDINPUT, WS_EX_CLIENTEDGE, IDC_ACTIONS);
+    hdetail = child(L"EDIT", L"", WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, WS_EX_CLIENTEDGE, IDC_DETAIL);
+    hactions = child(L"LISTBOX", L"", WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | LBS_WANTKEYBOARDINPUT, WS_EX_CLIENTEDGE, IDC_ACTIONS);
     // the CrashForensics tab (hidden until chosen)
-    hcsum = child(L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY, WS_EX_CLIENTEDGE, IDC_CSUM);
+    hcsum = child(L"EDIT", L"", WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY, WS_EX_CLIENTEDGE, IDC_CSUM);
     hclist = child(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL, WS_EX_CLIENTEDGE, IDC_CLIST);
     ListView_SetExtendedListViewStyle(hclist, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     SetWindowSubclass(hclist, header_text, 0, 0);
@@ -2396,7 +2421,7 @@ static void create_children(void)
         static const int Widths[] = { 110, 330, 46, 125, 170, 80 };
         for (int c = 0; c < 6; c++) { LVCOLUMNW col = { LVCF_TEXT | LVCF_WIDTH | LVCF_FMT, c == 2 ? LVCFMT_RIGHT : LVCFMT_LEFT, D(Widths[c]) }; col.pszText = (wchar_t *)Cols[c]; ListView_InsertColumn(hclist, c, &col); }
     }
-    hcdetail = child(L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY, WS_EX_CLIENTEDGE, IDC_CDETAIL);   // wraps
+    hcdetail = child(L"EDIT", L"", WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY, WS_EX_CLIENTEDGE, IDC_CDETAIL);   // wraps
     ShowWindow(hcsum, SW_HIDE); ShowWindow(hclist, SW_HIDE); ShowWindow(hcdetail, SW_HIDE);
     // the Error codes tab
     hgsearch = child(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 0, IDC_GSEARCH);
@@ -2409,8 +2434,9 @@ static void create_children(void)
         static const int Widths[] = { 95, 100, 300, 80, 400 };
         for (int c = 0; c < 5; c++) { LVCOLUMNW col = { LVCF_TEXT | LVCF_WIDTH | LVCF_FMT, c == 1 ? LVCFMT_RIGHT : LVCFMT_LEFT, D(Widths[c]) }; col.pszText = (wchar_t *)Cols[c]; ListView_InsertColumn(hglist, c, &col); }
     }
-    hgdetail = child(L"EDIT", L"", WS_VSCROLL | ES_MULTILINE | ES_READONLY, WS_EX_CLIENTEDGE, IDC_GDETAIL);
+    hgdetail = child(L"EDIT", L"", WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY, WS_EX_CLIENTEDGE, IDC_GDETAIL);
     ShowWindow(hgsearch, SW_HIDE); ShowWindow(hglist, SW_HIDE); ShowWindow(hgdetail, SW_HIDE);
+    { HWND panes[] = { hdetail, hcsum, hcdetail, hgdetail }; for (int i = 0; i < 4; i++) SetWindowSubclass(panes[i], pane_keys, 0, 0); }
     for (int i = 0; i < NACTIONS; i++)
         if (Actions[i].cmd != CMD_ADMIN || !is_admin()) SendMessageW(hactions, LB_ADDSTRING, 0, (LPARAM)i);
     make_font();
@@ -2847,7 +2873,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             if (n->code == LVN_GETDISPINFOW) { code_text((NMLVDISPINFOW *)lp); return 0; }
             if (n->code == NM_CUSTOMDRAW) return list_draw(hglist, (NMLVCUSTOMDRAW *)lp);
             if (n->code == LVN_ITEMCHANGED) { NMLISTVIEW *v = (NMLISTVIEW *)lp; if ((v->uNewState & LVIS_SELECTED) && !(v->uOldState & LVIS_SELECTED)) show_code(); }
-            if (n->code == NM_DBLCLK) code_docs();
+            if (n->code == NM_DBLCLK || n->code == NM_RETURN) code_docs();   // Enter as a double-click: Microsoft's page
             return 0;
         }
         if (n->idFrom == IDC_CLIST)
@@ -3030,7 +3056,14 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show)
     {
         // Enter / Space in the Actions pane go to it (it runs the item reached), not to the dialog keys' default button
         bool to_actions = (m.hwnd == hactions && m.message == WM_KEYDOWN && (m.wParam == VK_RETURN || m.wParam == VK_SPACE))
-                       || ((m.hwnd == hlist || m.hwnd == hsearch) && m.message == WM_KEYDOWN && m.wParam == VK_RETURN);   // Enter: Event Properties in the list, the results in the search box
+                       || ((m.hwnd == hlist || m.hwnd == hsearch || m.hwnd == hgsearch || m.hwnd == hglist || m.hwnd == hclist) && m.message == WM_KEYDOWN && m.wParam == VK_RETURN)
+                       || (m.hwnd == hgsearch && m.message == WM_KEYDOWN && m.wParam == VK_DOWN);
+        if (m.hwnd == hgsearch && m.message == WM_KEYDOWN && (m.wParam == VK_RETURN || m.wParam == VK_DOWN))
+        {
+            // the Error codes search box: Enter or Down goes to the codes found (as the Events search box does)
+            if (nghits) { SetFocus(hglist); if (code_selected() < 0) ListView_SetItemState(hglist, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED); }
+            continue;
+        }   // Enter: Event Properties in the list, the results in the search box
         if (m.hwnd == hactions && (m.message == WM_LBUTTONDOWN || m.message == WM_LBUTTONDBLCLK)) actions_key = false;   // a click runs
         if (!to_actions && accel && TranslateAcceleratorW(hwnd, accel, &m)) continue;
         if (to_actions || !IsDialogMessageW(hwnd, &m)) { TranslateMessage(&m); DispatchMessageW(&m); }
