@@ -2547,6 +2547,8 @@ static LRESULT CALLBACK search_proc(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_P
     return DefSubclassProc(h, msg, w, l);
 }
 
+static bool actions_key;   // the Actions pane's selection was last moved by a key (not a click): it must not run
+
 // The Actions pane's selected item runs (a click, or Enter / Space on the item the arrow keys reached).
 static void run_action(void)
 {
@@ -2566,6 +2568,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         // the Actions pane: the arrow keys only move; Enter or Space runs the item reached (on purpose, never by passing over it)
         if ((HWND)lp == hactions && (LOWORD(wp) == VK_RETURN || LOWORD(wp) == VK_SPACE))
         { if (SendMessageW(hactions, LB_GETCURSEL, 0, 0) >= 0) run_action(); return -2; }
+        if ((HWND)lp == hactions) actions_key = true;   // an arrow, Home, End…: the selection moves, nothing runs
         return -1;
     case WM_CREATE:
         hwnd = h;
@@ -2791,8 +2794,9 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
         if (id == IDC_ACTIONS && code == LBN_KILLFOCUS) { SendMessageW(hactions, LB_SETCURSEL, (WPARAM)-1, 0); return 0; }   // a click later always changes it
-        if (id == IDC_ACTIONS && code == LBN_SELCHANGE && GetKeyState(VK_LBUTTON) >= 0)
+        if (id == IDC_ACTIONS && code == LBN_SELCHANGE && actions_key)
         {
+            actions_key = false;
             // the keyboard moved the selection: nothing runs (Clear Log or Restart as administrator must not run
             // by being passed over with the arrow keys)
             return 0;
@@ -3025,7 +3029,9 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show)
     while (GetMessageW(&m, NULL, 0, 0) > 0)
     {
         // Enter / Space in the Actions pane go to it (it runs the item reached), not to the dialog keys' default button
-        bool to_actions = m.hwnd == hactions && m.message == WM_KEYDOWN && (m.wParam == VK_RETURN || m.wParam == VK_SPACE);
+        bool to_actions = (m.hwnd == hactions && m.message == WM_KEYDOWN && (m.wParam == VK_RETURN || m.wParam == VK_SPACE))
+                       || ((m.hwnd == hlist || m.hwnd == hsearch) && m.message == WM_KEYDOWN && m.wParam == VK_RETURN);   // Enter: Event Properties in the list, the results in the search box
+        if (m.hwnd == hactions && (m.message == WM_LBUTTONDOWN || m.message == WM_LBUTTONDBLCLK)) actions_key = false;   // a click runs
         if (!to_actions && accel && TranslateAcceleratorW(hwnd, accel, &m)) continue;
         if (to_actions || !IsDialogMessageW(hwnd, &m)) { TranslateMessage(&m); DispatchMessageW(&m); }
     }
