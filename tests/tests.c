@@ -97,6 +97,22 @@ int main(void)
     expect(s, L"(notepad OR)", 1);
     expect(s, L"(started OR)", 1);               // its one event has no "or" in it: "OR)" is the operator, not a word
     expect(s, L"<started OR>", 1);
+    expect(s, L"started NOT", 1);                // a NOT still being typed: not "and nothing"
+    expect(s, L"started !", 1);
+    expect(s, L"(started NOT)", 1);
+    expect(s, L"count:", -1);
+    expect(s, L"started ||", 1);                 // an empty side of | is not "or anything"
+    expect(s, L"| started", 1);
+    expect(s, L"started || spooler", 2);
+    {   // 500000 words: refused quickly (at most 4096), with little memory
+        wchar_t *big = xmalloc(1000001 * sizeof(wchar_t));
+        for (int i = 0; i < 1000000; i += 2) { big[i] = 'a'; big[i + 1] = ' '; }
+        big[1000000] = 0;
+        ULONGLONG t0 = GetTickCount64();
+        expect(s, big, -1);
+        check(GetTickCount64() - t0 < 2000, "a search of 500000 words is refused within 2 s");
+        xfree(big);
+    }
     expect(s, L"!log:system", 4);
     expect(s, L"NOT log:system", 4);
     expect(s, L"service !log:system", 2);

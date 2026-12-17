@@ -1195,6 +1195,8 @@ static void show_window(void)
 {
     if (maximize_when_shown) { maximize_when_shown = false; ShowWindow(hwnd, SW_SHOWMAXIMIZED); }
     else ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+    HWND pop = GetLastActivePopup(hwnd);   // a dialog open: it comes forward with the keyboard (the window waits for it)
+    if (pop && pop != hwnd && IsWindowVisible(pop) && IsWindowEnabled(pop)) { SetForegroundWindow(pop); return; }
     SetForegroundWindow(hwnd);
     SetFocus(hsearch);
 }
@@ -2653,6 +2655,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             for (int i = cur + dir; i >= 0 && i < NACTIONS; i += dir)
                 if (Actions[i].cmd) { to = i; if (--steps == 0) break; }
             if (to >= 0) { actions_key = true; SendMessageW(hactions, LB_SETCURSEL, (WPARAM)to, 0); actions_key = false; }
+            if (k == VK_HOME) SendMessageW(hactions, LB_SETTOPINDEX, 0, 0);   // the first heading in view too
             return -2;
         }
         return -1;

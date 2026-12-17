@@ -71,12 +71,12 @@ static int run_search(Store *s, const wchar_t *text, int show, bool quiet)
     SearchOptions o = { 0 };
     LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
     Query *q = query_parse(text, o, err, 400);
-    if (!q) { wprintf(L"%-40ls error: %ls\n", text, err); return -1; }
+    if (!q) { wprintf(L"%-40.200ls error: %ls\n", text, err); return -1; }   // a huge search is shown cut short
     int n = 0;
     int *hits = query_run(q, s, NULL, 0, INT64_MAX, &n);
     double ms = ms_since(t0);
     if (!quiet) for (int i = 0; i < n && i < show; i++) print_event(s, hits[i]);
-    wprintf(quiet ? L"%8d  %8.2f ms  %ls\n" : L"%d matches in %.2f ms\n", n, ms, text);
+    wprintf(quiet ? L"%8d  %8.2f ms  %.200ls\n" : L"%d matches in %.2f ms\n", n, ms, text);
     bool partial = query_incomplete(q);
     if (partial) fwprintf(stderr, L"The regular expression is too costly to try on every event: the search stopped early and its results are incomplete (%ls).\n", text);
     xfree(hits); query_free(q);
@@ -150,8 +150,9 @@ int wmain(int argc, wchar_t **argv)
     if (!wcscmp(cmd, L"err") && argc >= 3)
     {
         // qes err <code or words>: the error code glossary (5, 0x80070005, -2147024891, access denied)
-        wchar_t q[512] = L"";
-        for (int i = 2; i < argc; i++) { if (i > 2) wcscat_s(q, 512, L" "); wcscat_s(q, 512, argv[i]); }
+        WBuf qb; wb_init(&qb);   // the words, of any length (the glossary search reads the first 16)
+        for (int i = 2; i < argc; i++) { if (i > 2) wb_add(&qb, L" "); wb_add(&qb, argv[i]); }
+        const wchar_t *q = qb.s ? qb.s : L"";
         int *hits = xmalloc((size_t)err_count() * sizeof(int));
         int n = err_find(q, hits, err_count());
         for (int k = 0; k < n && k < 50; k++)
@@ -169,7 +170,7 @@ int wmain(int argc, wchar_t **argv)
         }
         if (n > 50) fwprintf(stdout, L"… and %d more\n", n - 50);
         if (!n) fwprintf(stdout, L"No error code matches.\n");
-        xfree(hits);
+        xfree(hits); wb_free(&qb);
         return n ? 0 : 1;
     }
     if (!wcscmp(cmd, L"crash") && argc >= 3)

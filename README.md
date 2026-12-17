@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.7.4
+## Status: 1.7.5
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -105,7 +105,11 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   and Forward after "Events around" no longer jumps to an old one; the timeline report's bars follow the local clock,
   say "1 minute", and a range without events says so; Organize filters' red line follows the filter shown and only a
   built-in filter is called one; a dialog gets its focused control back when it is active again.
-- **Tests:** `build-native.cmd test`: 129 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Since 1.7.5:** a NOT, `!` or empty side of `|` with nothing after it (still being typed) is left out rather
+  than finding nothing or everything; `count:` alone says its value is missing; a search has at most 4096 words
+  (a huge one used gigabytes); `qes err` takes words of any length (a very long one stopped it); starting the
+  program again while a dialog is open brings that dialog forward.
+- **Tests:** `build-native.cmd test`: 138 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan

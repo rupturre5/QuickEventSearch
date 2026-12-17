@@ -60,13 +60,16 @@ typedef struct Parser {
     int limit;
     const Macro *macros; int nmacros;
     int macro_depth;          // macros inside macros, at most 8 deep (a macro that names itself ends there)
+    int terms;                // words and fields read: at most MAX_TERMS
+    bool empty;               // the last operand was nothing (the end, or a closing bracket): a NOT before it is dropped
 } Parser;
 
 static Node *node(Kind k) { Node *n = xcalloc(1, sizeof(Node)); n->kind = k; return n; }
 
 static void add_kid(Node *p, Node *k)
 {
-    p->kids = xrealloc(p->kids, (size_t)(p->nkids + 1) * sizeof(Node *));
+    if (!(p->nkids & (p->nkids - 1)))   // 0, 1, 2, 4, 8…: room doubles (a long list costs no quadratic copying)
+        p->kids = xrealloc(p->kids, (size_t)(p->nkids ? p->nkids * 2 : 1) * sizeof(Node *));
     p->kids[p->nkids++] = k;
 }
 
@@ -304,9 +307,12 @@ static Node *text_node(Parser *p, int fields, const wchar_t *v, SearchOptions o)
 static Node *and_list(Parser *p, int group);
 
 // field:value, or a plain word. The value may be a list (a;b;c): any of them.
+#define MAX_TERMS 4096
+
 static Node *term(Parser *p, int group)
 {
     SearchOptions o = p->o;
+    if (++p->terms > MAX_TERMS) { if (!p->failed) fail(p, L"The search has too many words (%ls at most).", L"4096"); p->i = p->n; return node(Q_TRUE); }
     // modifiers
     for (;;)
     {
@@ -347,12 +353,13 @@ static Node *term(Parser *p, int group)
         xfree(v);
         return sub;
     }
-    if (f < 0 && p->n - p->i > 6 && !_wcsnicmp(p->s + p->i, L"count:", 6))
+    if (f < 0 && p->n - p->i >= 6 && !_wcsnicmp(p->s + p->i, L"count:", 6))
     {
         p->i += 6;
         bool q; wchar_t *v = word(p, group, &q);
         p->limit = _wtoi(v);
-        if (p->limit <= 0) fail(p, L"Bad count: count:%ls", v);
+        if (!v[0]) fail(p, L"%ls", L"A value is missing: count:");   // as id: or level: alone
+        else if (p->limit <= 0) fail(p, L"Bad count: count:%ls", v);
         xfree(v);
         return node(Q_TRUE);
     }
@@ -387,15 +394,18 @@ static bool keyword(Parser *p, const wchar_t *w)
 static Node *unary(Parser *p, int group)
 {
     skip(p);
-    if (p->i >= p->n) return node(Q_TRUE);
+    p->empty = false;
+    if (p->i >= p->n || p->s[p->i] == '|' || (group && (p->s[p->i] == '>' || p->s[p->i] == ')'))) { p->empty = true; return node(Q_TRUE); }
     wchar_t c = p->s[p->i];
     if (c == '!' || keyword(p, L"NOT"))
     {
         if (c == '!') p->i++;
         if (++p->depth > 200) { fail(p, L"%ls", L"The search is nested too deeply."); return node(Q_TRUE); }
-        Node *n = node(Q_NOT);
-        add_kid(n, unary(p, group));
+        Node *kid = unary(p, group);
         p->depth--;
+        if (p->empty) return kid;   // a NOT with nothing after it (still being typed): no "not anything" (0 events)
+        Node *n = node(Q_NOT);
+        add_kid(n, kid);
         return n;
     }
     if (c == '<' || c == '(')
@@ -415,6 +425,7 @@ static Node *unary(Parser *p, int group)
 static Node *or_list(Parser *p, int group)
 {
     Node *first = unary(p, group);
+    bool first_empty = p->empty;   // "| a": nothing before the bar
     Node *any = NULL;
     for (;;)
     {
@@ -425,8 +436,12 @@ static Node *or_list(Parser *p, int group)
         else if (!keyword(p, L"OR")) { p->i = save; break; }
         skip(p);
         if (p->i >= p->n || (group && (p->s[p->i] == '>' || p->s[p->i] == ')'))) break;   // an OR with nothing after it (still being typed): no "or anything"
+        if (p->s[p->i] == '|') continue;   // "a || b": the empty alternative is no "or anything" either
+        Node *k = unary(p, group);
+        if (p->empty) { node_free(k); continue; }
+        if (first_empty) { node_free(first); first = k; first_empty = false; continue; }
         if (!any) { any = node(Q_OR); add_kid(any, first); }
-        add_kid(any, unary(p, group));
+        add_kid(any, k);
     }
     return any ? any : first;
 }
