@@ -104,7 +104,7 @@ the critical events with ID 41, and also the events whose text holds both words;
 <tr><td><code>crash:</code></td><td>The Application crashes filter, as a macro</td></tr>
 <tr><td><code>regex:"fail(ed|ure)"</code></td><td>A regular expression: <code>. * + ? {n,m} [ ] [^ ] ( ) | ^ $</code>; the escapes
 <code>\d \w \s</code> (and <code>\D \W \S</code>, not inside <code>[ ]</code>), <code>\b \B</code>, <code>\n \t \r \f \v \0</code>, and
-<code>\</code> before a symbol (<code>\. \( \\</code>). Others, such as <code>\p{L}</code>, <code>\x41</code> or <code>[:alpha:]</code>, are reported as errors.</td></tr>
+<code>\</code> before a symbol (<code>\. \( \\</code>). Others, such as <code>\p{L}</code>, <code>\x41</code> or a class such as <code>[[:alpha:]]</code>, are reported as errors.</td></tr>
 </table>
 <p>The Search menu has the options Match case (Ctrl+I), Match whole word (Ctrl+B), Match diacritics (Ctrl+M) and
 Enable regex (Ctrl+R). With Enable regex each word of the search is a regular expression, and the search language
@@ -294,7 +294,8 @@ incomplete. Narrowing with a field or the log tree first makes any search quicke
 <tr><td><code>qes channels [--all]</code> · <code>latest</code> · <code>message</code> · <code>xml</code></td><td>The logs and their events, read directly (exit code 1 when the log does not exist or no longer has the event)</td></tr>
 <tr><td><code>qes version</code></td><td>The program's version</td></tr>
 </table>
-<p>Exit codes: <b>0</b> done; <b>1</b> an error, with the reason on the error output (a bad search, a log that does
+<p>Exit codes: <b>0</b> done; <b>1</b> an error, with the reason printed (on the error output; for a bad search in <code>search</code> or
+<code>batch</code>, on the search's own line of the output) (a bad search, a log that does
 not exist, an error code <code>qes err</code> does not know, an event the log no longer has, a missing file, a regular expression too costly to finish); <b>2</b> wrong
 arguments (the usage is printed).</p>
 

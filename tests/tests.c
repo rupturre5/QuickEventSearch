@@ -117,6 +117,23 @@ int main(void)
     expect(s, L"<spool(er)>", 0);                 // not a regex: the word as written
     expect(s, L"count:3abc", -1);
     expect(s, L"OR spooler", 1);
+    {   // regex groups nested 1000 deep: refused at once (they never ended); 40 deep: fine
+        wchar_t deep[2200]; int k = 0;
+        k += swprintf(deep + k, 20, L"regex:\"");
+        for (int i = 0; i < 1000; i++) deep[k++] = '(';
+        deep[k++] = 's';
+        for (int i = 0; i < 1000; i++) deep[k++] = ')';
+        deep[k++] = '"'; deep[k] = 0;
+        ULONGLONG t0 = GetTickCount64();
+        expect(s, deep, -1);
+        check(GetTickCount64() - t0 < 2000, "regex groups nested 1000 deep are refused at once");
+        k = swprintf(deep, 20, L"regex:\"");
+        for (int i = 0; i < 40; i++) deep[k++] = '(';
+        k += swprintf(deep + k, 20, L"Spooler");
+        for (int i = 0; i < 40; i++) deep[k++] = ')';
+        deep[k++] = '"'; deep[k] = 0;
+        expect(s, deep, 1);
+    }
     {   // 500000 words: refused quickly (at most 4096), with little memory
         wchar_t *big = xmalloc(1000001 * sizeof(wchar_t));
         for (int i = 0; i < 1000000; i += 2) { big[i] = 'a'; big[i + 1] = ' '; }

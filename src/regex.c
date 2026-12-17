@@ -43,7 +43,7 @@ void regex_free(Regex *re)
     xfree(re->allocs); xfree(re);
 }
 
-typedef struct { Regex *re; const wchar_t *p; int i, n; const wchar_t *err; } RP;
+typedef struct { Regex *re; const wchar_t *p; int i, n; const wchar_t *err; int nest; } RP;
 
 static void add_range(Regex *re, RNode *c, wchar_t lo, wchar_t hi)
 {
@@ -96,7 +96,7 @@ static RNode *parse_class(RP *p)
         {
             wchar_t e = p->p[p->i++];
             if (e == 'b') { add_range(p->re, c, 8, 8); continue; }   // [\b] is the backspace character, as in other engines
-            if (unknown_escape(e) && e != 'B') { p->err = L"this \\ escape is not supported (supported: \\d \\w \\s \\n \\t \\r and \\ before a symbol)"; return c; }
+            if (unknown_escape(e) && e != 'B') { p->err = L"this \\ escape is not supported (supported inside [ ]: \\d \\w \\s \\n \\t \\r \\f \\v \\0 and \\ before a symbol)"; return c; }
             if (wcschr(L"dwsDWS", e))
             {
                 if (iswupper(e)) { p->err = L"\\D, \\W and \\S are not supported inside [ ]"; return c; }
@@ -126,12 +126,16 @@ static RNode *parse_atom(RP *p)
     if (ch == '(')
     {
         p->i++;
+        // groups inside groups: at most 50 deep (a deeper one cannot match within the matcher's depth, and the
+        // search would retry it on every text without end)
+        if (++p->nest > 50) { p->err = L"the groups are nested too deeply (50 at most)"; return NULL; }
         if (p->i + 1 < p->n && p->p[p->i] == '?' && p->p[p->i + 1] == ':') p->i += 2;
         else if (p->i < p->n && p->p[p->i] == '?') { p->err = L"(? groups other than (?: are not supported"; return NULL; }
         RNode *g = parse_alt(p);
         if (p->err) return g;
         if (p->i >= p->n || p->p[p->i] != ')') { p->err = L"a ( has no )"; return g; }
         p->i++;
+        p->nest--;
         return g;
     }
     if (ch == '[') return parse_class(p);
@@ -143,7 +147,7 @@ static RNode *parse_atom(RP *p)
     {
         if (p->i >= p->n) { p->err = L"the pattern ends with \\"; return NULL; }
         wchar_t e = p->p[p->i++];
-        if (unknown_escape(e)) { p->err = L"this \\ escape is not supported (supported: \\d \\w \\s \\b \\B \\n \\t \\r and \\ before a symbol)"; return NULL; }
+        if (unknown_escape(e)) { p->err = L"this \\ escape is not supported (supported: \\d \\w \\s \\D \\W \\S \\b \\B \\n \\t \\r \\f \\v \\0 and \\ before a symbol)"; return NULL; }
         if (e == 'b') return new_node(p, R_WORDB);
         if (e == 'B') return new_node(p, R_NWORDB);
         if (wcschr(L"dwsDWS", e)) { RNode *c = new_node(p, R_CLASS); class_escape(p->re, c, e); c->negate = iswupper(e) != 0; return c; }

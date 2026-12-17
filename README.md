@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.8.1
+## Status: 1.8.2
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -128,7 +128,11 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   (`C:\\Users\\…`); S_OK and S_FALSE have their own descriptions (S_FALSE read "Incorrect function."). The guide and the syntax
   window say that `critical 41` also finds texts with both words, and that `level:critical id:41` finds only those
   events.
-- **Tests:** `build-native.cmd test`: 154 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Since 1.8.2:** the timeline report's PDF says how many logs its Logs table leaves out ("…and N more logs"); a
+  regular expression nests groups at most 50 deep (1000 never ended); `qes crash <folder>` does not print the folder's
+  name (a profile folder's is an account's); the escape error lists every escape supported; the guide on exit codes
+  and `[[:alpha:]]` matches the program. The syntax window shows its longest descriptions whole (with a scroll bar).
+- **Tests:** `build-native.cmd test`: 157 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan

@@ -282,6 +282,7 @@ bool report_timeline(const ReportInfo *ri, const wchar_t *path, bool pdf, wchar_
             const wchar_t *cells[4] = { logs[i].a, c1, c2, c3 };
             pdf_row(p, sx4, 4, cells, 8.5, PDF_REGULAR, (COLORREF)-1);
         }
+        if (nlog > TOP) { swprintf(t, 600, L"…and %d more logs (the CSV report lists them all).", nlog - TOP); pdf_para(p, L, t, 8, PDF_REGULAR, Dim); }
         pdf_space(p, 10);
         pdf_para(p, L, L"The report holds counts only: no event message, account or computer name.", 8, PDF_REGULAR, Dim);
         ok = pdf_save(p, path, err, errcap);

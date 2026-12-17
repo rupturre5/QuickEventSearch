@@ -814,7 +814,7 @@ static const wchar_t *const Syntax[][2] = {
     { L"#Lists and modifiers" }, { L"a;b;c", L"Any of them: id:41;6008  source:disk;ntfs" },
     { L"case: nocase:", L"Match case" }, { L"ww: noww:", L"Match whole words" }, { L"diacritics:", L"Match diacritical marks" },
     { L"regex:", L"A regular expression: regex:\"fail(ed|ure)\"" },
-    { L"regex escapes", L"\\d \\w \\s (and \\D \\W \\S, not inside [ ]), \\b \\B, \\n \\t \\r \\f \\v \\0, \\ before a symbol; others (\\p{L}, \\x41, [:alpha:]) are errors" }, { L"case:<a b>", L"A modifier applies to a whole group" },
+    { L"regex escapes", L"\\d \\w \\s (and \\D \\W \\S, not inside [ ]), \\b \\B, \\n \\t \\r \\f \\v \\0, \\ before a symbol; others (\\p{L}, \\x41, [[:alpha:]]) are errors" }, { L"case:<a b>", L"A modifier applies to a whole group" },
     { L"count:<n>", L"At most n results (n a whole number from 1)" },
     { L"error OR   (disk !)", L"An operator with nothing after it yet is left out while you type; at most 4096 words" },
     { L"#Fast searches" }, { L"id: level: source: log: date:", L"Fields of their own: instant, whatever the size of the index" },
@@ -925,6 +925,9 @@ void dlg_syntax(HWND owner, const Theme *t)
         ListView_InsertItem(syntax_lv, &it);
         if (!heading) ListView_SetItemText(syntax_lv, k, 1, (wchar_t *)Syntax[k][1]);
     }
+    // the descriptions as wide as the longest (a scroll bar when the window is narrower): none is cut off
+    ListView_SetColumnWidth(syntax_lv, 1, LVSCW_AUTOSIZE);
+    { int w430 = MulDiv(430, t->dpi, 96); if (ListView_GetColumnWidth(syntax_lv, 1) < w430) ListView_SetColumnWidth(syntax_lv, 1, w430); }
     ShowWindow(syntax_wnd, SW_SHOW);
 }
 

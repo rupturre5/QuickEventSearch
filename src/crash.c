@@ -1308,9 +1308,10 @@ CrashReport *crash_analyze(Store *s, SRWLOCK *lock, const wchar_t *path, int fla
         bool denied = false;
         dumps_in(path, L"*.dmp", true, &l, &r->dumps_found, notes, 2000, &denied, r->symbols);
         dumps_in(path, L"*.mdmp", true, &l, &r->dumps_found, notes, 2000, &denied, r->symbols);
-        if (!r->dumps_found) swprintf(notes + wcslen(notes), 2000 - wcslen(notes), L"No dump (.dmp, .mdmp) was found in %ls.\n", file_part(path));
+        // the folder is not named: a profile folder's name is an account's (no names in a crash report)
+        if (!r->dumps_found) swprintf(notes + wcslen(notes), 2000 - wcslen(notes), L"No dump (.dmp, .mdmp) was found in the folder chosen.\n");
         if (denied) swprintf(notes + wcslen(notes), 2000 - wcslen(notes), L"Some folders need administrator rights to be read.\n");
-        swprintf(r->scope, 200, L"The dumps in the folder %ls.", file_part(path));
+        swprintf(r->scope, 200, L"The dumps in the folder chosen.");
     }
     else if (path)
     {
