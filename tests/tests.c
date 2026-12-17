@@ -368,6 +368,8 @@ int main(void)
         check(n > 1 && !strcmp(err_get(hits[0])->name, "E_FAIL") && err_get(hits[0])->code == 0x80004005u, "a code's exact name comes first, its usual code first");
         n = err_find(L"s_ok", hits, 64);
         check(n >= 1 && !strcmp(err_get(hits[0])->name, "S_OK"), "S_OK is in the glossary");
+        n = err_find(L"s_false", hits, 64);
+        check(n >= 1 && !wcsstr(err_desc(hits[0]), L"Incorrect function"), "S_FALSE is not described as ERROR_INVALID_FUNCTION");
         int w = -1; n = err_find(L"0x5", hits, 64);
         for (int k = 0; k < n; k++) if (err_get(hits[k])->kind == ERR_WIN32) w = hits[k];
         check(w >= 0 && err_desc(w)[0], "Windows describes ERROR_ACCESS_DENIED");

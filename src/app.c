@@ -1604,6 +1604,14 @@ static void mask_names(wchar_t *s)
             if (s[i + len] == '\\') { len++; while (s[i + len] && !iswspace(s[i + len]) && s[i + len] != ';' && s[i + len] != ',' && s[i + len] != '"') len++; }
             mask_run(s, i, len);
         }
+    // a profile folder, with any slashes (C:\Users\name, C:\\Users\\name, C:/Users/name): "Users\…"
+    for (int i = 0; s[i]; i++)
+        if ((s[i] == '\\' || s[i] == '/') && !_wcsnicmp(s + i + 1, L"Users", 5) && (s[i + 6] == '\\' || s[i + 6] == '/'))
+        {
+            int at = i + 6; while (s[at] == '\\' || s[at] == '/') at++;
+            int len = 0; while (s[at + len] && s[at + len] != '\\' && s[at + len] != '/' && !iswspace(s[at + len]) && s[at + len] != '"' && s[at + len] != ';' && s[at + len] != ',') len++;
+            if (len && !(len == 1 && s[at] == 0x2026)) mask_run(s, at, len);
+        }
     // a SID of an account (S-1-5-21-a-b-c-rid): "S-1-5-21-…"
     for (int i = 0; s[i]; i++)
         if (!_wcsnicmp(s + i, L"S-1-5-21-", 9) && (i == 0 || !iswalnum(s[i - 1])))

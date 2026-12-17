@@ -68,7 +68,13 @@ const wchar_t *err_desc(int i)
     if (!ntdll) ntdll = GetModuleHandleW(L"ntdll.dll");
     switch (e->kind)
     {
-    case ERR_WIN32: case ERR_HRESULT: t = system_text(e->code, NULL); break;
+    case ERR_WIN32: t = system_text(e->code, NULL); break;
+    case ERR_HRESULT:
+        // S_OK and S_FALSE are 0 and 1: Windows would describe the system error codes 0 and 1 instead
+        if (e->code == 0) t = wdup(L"Success.");
+        else if (e->code == 1) t = wdup(L"Success, with a false or empty answer (the call worked but did nothing, or the condition is false).");
+        else t = system_text(e->code, NULL);
+        break;
     case ERR_NTSTATUS: t = system_text(e->code, ntdll); if (!t) t = system_text(e->code, NULL); break;
     case ERR_BUGCHECK:
     {
