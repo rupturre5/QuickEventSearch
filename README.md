@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.7.3
+## Status: 1.7.4
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -99,7 +99,13 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   message box or the syntax window, and moves on when its pane is hidden; in CrashForensics or Error codes, Down in
   the search box goes to that view's list and Enter shows the events found; Back from "Events around this one"
   returns to the search it came from.
-- **Tests:** `build-native.cmd test`: 124 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Since 1.7.4:** `qes latest <log> <n>` with a huge n reads the log instead of running out of memory, and a
+  non-number is a usage error; the command line never shows a message box. An OR with nothing after it (still being typed)
+  no longer finds every event; Back after emptying the search or after "Events around" goes to the last search kept,
+  and Forward after "Events around" no longer jumps to an old one; the timeline report's bars follow the local clock,
+  say "1 minute", and a range without events says so; Organize filters' red line follows the filter shown and only a
+  built-in filter is called one; a dialog gets its focused control back when it is active again.
+- **Tests:** `build-native.cmd test`: 129 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan

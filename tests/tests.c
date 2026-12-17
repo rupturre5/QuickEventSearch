@@ -92,6 +92,11 @@ int main(void)
     expect(s, L"msg:notepad", 1);
     expect(s, L"notepad | spooler", 2);
     expect(s, L"notepad OR spooler", 2);
+    expect(s, L"notepad OR", 1);                 // an OR still being typed: not "or anything"
+    expect(s, L"notepad |", 1);
+    expect(s, L"(notepad OR)", 1);
+    expect(s, L"(started OR)", 1);               // its one event has no "or" in it: "OR)" is the operator, not a word
+    expect(s, L"<started OR>", 1);
     expect(s, L"!log:system", 4);
     expect(s, L"NOT log:system", 4);
     expect(s, L"service !log:system", 2);

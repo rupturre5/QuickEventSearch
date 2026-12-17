@@ -13,6 +13,7 @@
 #include "version.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <io.h>
 #include <winevt.h>
@@ -84,6 +85,7 @@ static int run_search(Store *s, const wchar_t *text, int show, bool quiet)
 
 int wmain(int argc, wchar_t **argv)
 {
+    qes_console = true;
     _setmode(_fileno(stdout), _O_U8TEXT);
     _setmode(_fileno(stderr), _O_U8TEXT);
     if (argc < 2) return usage();
@@ -250,8 +252,14 @@ int wmain(int argc, wchar_t **argv)
     }
     if (!wcscmp(cmd, L"latest") && argc >= 3)
     {
-        int max = argc > 3 ? _wtoi(argv[3]) : 20, n = 0;
-        if (max <= 0) return usage();
+        int max = 20, n = 0;
+        if (argc > 3)
+        {   // a whole number from 1; more than a log can hold reads the whole log
+            wchar_t *end; errno = 0;
+            long long v = wcstoll(argv[3], &end, 10);
+            if (end == argv[3] || *end || v <= 0) return usage();
+            max = errno == ERANGE || v > 100000000 ? 100000000 : (int)v;
+        }
         if (!log_exists(argv[2])) return 1;
         wchar_t err[400], when[32];
         ULONGLONG t0 = GetTickCount64();

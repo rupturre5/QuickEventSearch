@@ -12,6 +12,7 @@
 
 // ------------------------------------------------------------------ memory and text (util.c)
 
+extern bool qes_console;   // the command-line tool: errors go to stderr, never to a message box
 void *xmalloc(size_t n);
 void *xcalloc(size_t count, size_t size);
 void *xrealloc(void *p, size_t n);

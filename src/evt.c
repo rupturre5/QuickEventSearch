@@ -131,7 +131,8 @@ EventRow *evt_read_latest(const wchar_t *channel, int max, int *n, wchar_t *err,
     EVT_HANDLE q = EvtQuery(NULL, channel, L"*", EvtQueryChannelPath | EvtQueryReverseDirection);
     if (!q) { api_error(L"Could not read the log", err, errcap); return NULL; }
     EVT_HANDLE ctx = EvtCreateRenderContext(0, NULL, EvtRenderContextSystem);
-    EventRow *rows = xcalloc(max > 0 ? max : 1, sizeof(EventRow));
+    int cap = max > 0 && max < 256 ? max : 256;   // grows as events are read: a huge n asks for no memory up front
+    EventRow *rows = xcalloc((size_t)cap, sizeof(EventRow));
     Publishers pubs = { 0 };
     DWORD bufcap = 4096;
     EVT_VARIANT *buf = xmalloc(bufcap);
@@ -151,6 +152,7 @@ EventRow *evt_read_latest(const wchar_t *channel, int max, int *n, wchar_t *err,
                 }
                 if (count > EvtSystemEventRecordId)
                 {
+                    if (*n == cap) { rows = xrealloc(rows, (size_t)cap * 2 * sizeof(EventRow)); memset(rows + cap, 0, (size_t)cap * sizeof(EventRow)); cap *= 2; }
                     EventRow *r = &rows[(*n)++];
                     r->provider = wdup(buf[EvtSystemProviderName].Type == EvtVarTypeString ? buf[EvtSystemProviderName].StringVal : L"");
                     r->id = buf[EvtSystemEventID].Type == EvtVarTypeUInt16 ? buf[EvtSystemEventID].UInt16Val : 0;

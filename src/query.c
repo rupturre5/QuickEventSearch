@@ -379,7 +379,7 @@ static bool keyword(Parser *p, const wchar_t *w)
 {
     int l = (int)wcslen(w);
     if (p->n - p->i < l || wcsncmp(p->s + p->i, w, (size_t)l)) return false;
-    if (p->i + l < p->n && !is_space(p->s[p->i + l])) return false;
+    if (p->i + l < p->n && !is_space(p->s[p->i + l]) && p->s[p->i + l] != ')' && p->s[p->i + l] != '>') return false;   // "a OR)" too
     p->i += l;
     return true;
 }
@@ -423,6 +423,8 @@ static Node *or_list(Parser *p, int group)
         bool bar = p->i < p->n && p->s[p->i] == '|';
         if (bar) p->i++;
         else if (!keyword(p, L"OR")) { p->i = save; break; }
+        skip(p);
+        if (p->i >= p->n || (group && (p->s[p->i] == '>' || p->s[p->i] == ')'))) break;   // an OR with nothing after it (still being typed): no "or anything"
         if (!any) { any = node(Q_OR); add_kid(any, first); }
         add_kid(any, unary(p, group));
     }

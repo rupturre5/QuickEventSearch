@@ -53,8 +53,8 @@ static Count *tally(const Store *s, const int *hits, int n, int kind, int *out)
 static void span_text(int64_t bin, wchar_t *out, int cap)
 {
     int64_t s = bin / 10000000;
-    if (s < 60) swprintf(out, cap, L"%lld seconds", s);
-    else if (s < 3600) swprintf(out, cap, L"%lld minutes", s / 60);
+    if (s < 60) swprintf(out, cap, L"%lld second%ls", s, s != 1 ? L"s" : L"");
+    else if (s < 3600) swprintf(out, cap, L"%lld minute%ls", s / 60, s / 60 != 1 ? L"s" : L"");
     else if (s < 86400) swprintf(out, cap, L"%lld hour%ls", s / 3600, s / 3600 > 1 ? L"s" : L"");
     else swprintf(out, cap, L"%lld day%ls", s / 86400, s / 86400 > 1 ? L"s" : L"");
 }
@@ -91,7 +91,9 @@ bool report_timeline(const ReportInfo *ri, const wchar_t *path, bool pdf, wchar_
     { int (*tb)[3]; timeline_bins(&b0, &bin, &tb); xfree(tb); }
     if (bin <= 0) bin = 3600LL * 10000000;
     while (first && (last - first) / bin > 2000) bin *= 2;   // a bar size the range allows
-    b0 = first ? first - first % bin : 0;
+    int64_t bias = 0;   // the bars start on the local clock (a day at midnight, 6 hours at 0, 6, 12, 18)
+    if (first) { FILETIME u = { (DWORD)first, (DWORD)(first >> 32) }, lt; FileTimeToLocalFileTime(&u, &lt); bias = ((int64_t)lt.dwHighDateTime << 32 | lt.dwLowDateTime) - first; }
+    b0 = first ? first - ((first + bias) % bin + bin) % bin : 0;
     int nb = first ? (int)((last - b0) / bin) + 1 : 0;
     bins = xcalloc((size_t)(nb ? nb : 1), sizeof(*bins));
     int heat[7][24]; memset(heat, 0, sizeof(heat));

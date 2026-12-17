@@ -4,9 +4,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+bool qes_console;
+
 static void oom(void)
 {
-    MessageBoxW(NULL, L"Out of memory.", L"QuickEventSearch", MB_ICONERROR);
+    if (qes_console) { fputws(L"Out of memory.\n", stderr); fflush(stderr); }
+    else MessageBoxW(NULL, L"Out of memory.", L"QuickEventSearch", MB_ICONERROR);
     ExitProcess(3);
 }
 

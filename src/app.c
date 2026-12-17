@@ -681,6 +681,12 @@ static void go(int delta)
 {
     commit_search();
     int to = navpos + delta;
+    if (delta < 0 && navpos >= 0)
+    {   // a search not kept (emptied, or "Events around"): Back returns to the last one kept, not the one before it
+        wchar_t *t = search_text();
+        if (wcscmp(t, nav[navpos])) to = navpos;
+        xfree(t);
+    }
     if (around_view)
     {   // Back from "Events around this one": the search it was opened from, without its time range
         around_view = false;
@@ -1329,7 +1335,7 @@ static void export_results(bool xml)
 // The timeline report (report.c) of the events found, as PDF or CSV.
 static void timeline_report(void)
 {
-    if (!nhits) { status(L"No events to report on."); return; }
+    if (!nhits) { tell(range_hi ? L"No events in the time range: nothing to report on." : L"No events to report on."); return; }
     wchar_t path[MAX_PATH];
     if (!file_dialog(true, L"PDF report (*.pdf)\0*.pdf\0CSV report (*.csv)\0*.csv\0", L"pdf", L"timeline-report.pdf", path)) return;
     const wchar_t *dot = wcsrchr(path, '.');
@@ -1370,6 +1376,8 @@ static void events_around(void)
     AcquireSRWLockShared(&lock);
     int64_t t = store->time[e];
     around_rec = store->record[e]; around_ch = store->channel[e]; around_view = true;
+    for (int i = navpos + 1; i < nnav; i++) xfree(nav[i]);   // a new place: nothing to go Forward to
+    nnav = navpos + 1;
     ReleaseSRWLockShared(&lock);
     range_lo = t - 5LL * 60 * 10000000; range_hi = t + 5LL * 60 * 10000000 + 1;
     timeline_set_range(range_lo, range_hi);

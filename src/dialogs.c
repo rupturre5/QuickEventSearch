@@ -154,6 +154,18 @@ static LRESULT CALLBACK dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_COMMAND: if (on_command) on_command(LOWORD(wp), HIWORD(wp)); return 0;
     case WM_NOTIFY: return on_notify ? on_notify((NMHDR *)lp) : 0;
     case WM_CLOSE: done = true; return 0;
+    case WM_ACTIVATE:
+        // the control that had the focus gets it back when the dialog is active again
+        if (LOWORD(wp) == WA_INACTIVE) { HWND f = GetFocus(); if (f && IsChild(h, f)) SetPropW(h, L"QES.Focus", f); }
+        else if (!HIWORD(wp))
+        {
+            LRESULT r = DefWindowProcW(h, msg, wp, lp);
+            HWND f = (HWND)GetPropW(h, L"QES.Focus");
+            if (f && IsWindow(f) && IsChild(h, f) && IsWindowVisible(f) && IsWindowEnabled(f)) SetFocus(f);
+            return r;
+        }
+        break;
+    case WM_NCDESTROY: RemovePropW(h, L"QES.Focus"); break;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
@@ -336,15 +348,17 @@ static void f_fill(void)
 
 static int f_cur = -1;   // the filter the fields show (not the list's selection, which renaming a row redraws)
 
+static void f_store(void);
 static void f_load(void)
 {
     int i = list_sel();
     f_cur = i;
-    if (i < 0 || i >= nwf) return;
+    if (i < 0 || i >= nwf) { SetDlgItemTextW(dlg, ID_ERR, L""); return; }
     loading = true;
     SetDlgItemTextW(dlg, ID_NAME, wf[i].name); SetDlgItemTextW(dlg, ID_SEARCH, wf[i].search); SetDlgItemTextW(dlg, ID_MACRO, wf[i].macro);
     set_opts(ID_O_CASE, wf[i].opts);
     loading = false;
+    f_store();   // the red line checks the filter now shown (not the one before)
 }
 
 static void f_store(void)
@@ -429,7 +443,8 @@ static void f_command(int id, int code)
             // a built-in filter (its macro is one of the defaults): say what goes with it, and how to get it back
             AppSettings d = { 0 }; settings_default_filters(&d);
             bool builtin = false;
-            for (int k = 0; k < d.nfilters && !builtin; k++) builtin = wf[i].macro && wf[i].macro[0] && d.filters[k].macro && !_wcsicmp(d.filters[k].macro, wf[i].macro);
+            for (int k = 0; k < d.nfilters && !builtin; k++) builtin = wf[i].macro && wf[i].macro[0] && d.filters[k].macro && !_wcsicmp(d.filters[k].macro, wf[i].macro)
+                                                          && d.filters[k].name && wf[i].name && !_wcsicmp(d.filters[k].name, wf[i].name);   // a built-in one: its name and macro
             for (int k = 0; k < d.nfilters; k++) { xfree(d.filters[k].name); xfree(d.filters[k].search); xfree(d.filters[k].macro); }
             xfree(d.filters);
             if (builtin)
@@ -849,6 +864,10 @@ static LRESULT CALLBACK syntax_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return CDRF_DODEFAULT;
     }
     case WM_DESTROY:
+        {   // closed while in use: the main window comes back active (its control gets the focus back)
+            HWND o = GetWindow(h, GW_OWNER);
+            if (o && (GetActiveWindow() == h || GetForegroundWindow() == h)) SetActiveWindow(o);
+        }
         DeleteObject(syntax_bold); DeleteObject(syntax_mono);
         syntax_wnd = syntax_lv = NULL;
         return 0;
