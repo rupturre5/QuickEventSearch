@@ -138,6 +138,11 @@ void settings_load(AppSettings *s)
     memset(s, 0, sizeof(*s));
     wchar_t path[MAX_PATH]; file_path(L"settings.json", path);
     JVal *o = json_read_file(path);
+    if ((!o || o->t != J_OBJ) && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
+    {   // a settings file that cannot be read is kept beside (its filters and bookmarks), not lost at the next save
+        wchar_t bad[MAX_PATH]; file_path(L"settings.bad.json", bad);
+        CopyFileW(path, bad, FALSE);
+    }
     s->theme = (int)jnum(o, L"Theme", 0);
     if (s->theme < 0 || s->theme >= theme_count()) s->theme = 0;
     s->options = read_opts(jget(o, L"Options"));

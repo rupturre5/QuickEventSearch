@@ -263,14 +263,15 @@ the days kept are dropped; F5 updates at once; Rebuild the index reads everythin
 <code>past3days</code>, <code>last2hours</code>, <code>2026-12-16</code>, <code>2026-12-16T14</code>,
 <code>2026-12-01..2026-12-16</code>, <code>&gt;2026-12-16T14:00</code>, month and day names</td></tr>
 <tr><td><code>case:</code> <code>ww:</code> <code>diacritics:</code> <code>regex:</code></td><td>Modifiers for one term or a group; <code>nocase:</code> and the like turn them off</td></tr>
-<tr><td><code>count:50</code></td><td>At most 50 results (the newest)</td></tr>
+<tr><td><code>count:50</code></td><td>At most 50 results (the newest); <code>count:</code> needs a whole number from 1</td></tr>
 </table>
+<p><b>While typing.</b> An <code>OR</code>, <code>|</code>, <code>AND</code>, <code>NOT</code> or <code>!</code> with nothing after it yet (<code>error OR</code>, <code>(disk !)</code>) is left out until the next word, so the results do not jump to every event or to none. A search has at most 4096 words.</p>
 <p><b>Fast searches.</b> A field (<code>id:</code>, <code>level:</code>, <code>source:</code>, <code>log:</code>,
 <code>date:</code>) is instant on any index. Words, phrases and wildcards are looked for in the text of the events on
 every core of the processor, each text once per search; a wildcard first looks for its longest part without
 <code>*</code> or <code>?</code> (when it has two characters or more). A regular expression is tried only on the texts that hold its fixed part
 (<code>fail</code> in <code>fail(ed|ure)</code>; <code>failed</code> or <code>failure</code> in
-<code>failed|failure</code>); one with no fixed part of two letters or more (<code>\d+</code>, <code>x|error</code>)
+<code>"failed|failure"</code>, quoted because of the <code>|</code>); one with no fixed part of two letters or more (<code>\d+</code>, <code>"x|error"</code>)
 is tried on every text and is slower. A pattern that would take too long on every event (a repeat inside a repeat,
 such as <code>(.*)*x</code>) is stopped after a few seconds (about ten at most, on a large index): the status bar says so in red and the results are
 incomplete. Narrowing with a field or the log tree first makes any search quicker.</p>

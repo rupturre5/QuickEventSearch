@@ -608,18 +608,36 @@ static Theme theme_now(void)
 // Event Properties asks for row k (its last row ± 1). The results may have changed under it (the live index adds
 // events at the top): the step is taken from where the event it shows is now.
 static int prop_event = -1, prop_asked;   // the event shown, and the row the dialog asked for it (its own count)
+static uint64_t prop_rec; static int prop_ch;   // the event by its log and record (a row of the index can move when it is tidied)
+
+// Where the event shown is in the results now (-1: not in them). From the UI thread, without the lock held.
+static int prop_row(void)
+{
+    if (prop_event < 0) return -1;
+    int row = -1;
+    AcquireSRWLockShared(&lock);
+    for (int i = 0; i < nhits && row < 0; i++)
+    {
+        int e = hits[i];
+        if (e < store->n && store->record[e] == prop_rec && store->channel[e] == prop_ch) { prop_event = e; row = i; }
+    }
+    ReleaseSRWLockShared(&lock);
+    return row;
+}
 
 static bool get_event(int k, wchar_t **title, wchar_t **text, wchar_t **xml)
 {
     int asked = k;
     if (prop_event >= 0)
     {
-        int now = -1;
-        for (int i = 0; i < nhits && now < 0; i++) if (hits[i] == prop_event) now = i;
+        int now = prop_row();
         if (now >= 0) k = now + (asked - prop_asked);
     }
     if (k < 0 || k >= nhits) return false;
     prop_event = hits[k]; prop_asked = asked;
+    AcquireSRWLockShared(&lock);
+    if (prop_event < store->n) { prop_rec = store->record[prop_event]; prop_ch = store->channel[prop_event]; }
+    ReleaseSRWLockShared(&lock);
     select_row(k);
     wchar_t t[120]; swprintf(t, 120, L"Event Properties  (%d of %d)", k + 1, nhits);
     *title = wdup(t);
@@ -632,8 +650,7 @@ static bool get_event(int k, wchar_t **title, wchar_t **text, wchar_t **xml)
 static void prop_retitle(void)
 {
     if (prop_event < 0) return;
-    int now = -1;
-    for (int i = 0; i < nhits && now < 0; i++) if (hits[i] == prop_event) now = i;
+    int now = prop_row();
     wchar_t t[120];
     if (now >= 0) swprintf(t, 120, L"Event Properties  (%d of %d)", now + 1, nhits);
     else swprintf(t, 120, L"Event Properties  (not in the %d results now)", nhits);
@@ -1568,6 +1585,39 @@ static void crash_symbols_toggle(void)
 }
 
 // The events of this computer within 10 minutes of a time: errors and warnings, oldest first.
+// No names in the crash view: the computer's name (and DOMAIN\account after it) and the values of User =, Account
+// Name:, ClientMachine = and the like become "…", in place.
+static void mask_run(wchar_t *s, int at, int len)
+{
+    s[at] = 0x2026;
+    memmove(s + at + 1, s + at + len, (wcslen(s + at + len) + 1) * sizeof(wchar_t));
+}
+
+static void mask_names(wchar_t *s)
+{
+    wchar_t pc[MAX_COMPUTERNAME_LENGTH + 1]; DWORD pn = MAX_COMPUTERNAME_LENGTH + 1;
+    if (!GetComputerNameW(pc, &pn)) pn = 0;
+    for (int i = 0; pn >= 2 && s[i]; i++)
+        if (!_wcsnicmp(s + i, pc, pn) && (i == 0 || !iswalnum(s[i - 1])) && !iswalnum(s[i + pn]))
+        {
+            int len = (int)pn;
+            if (s[i + len] == '\\') { len++; while (s[i + len] && !iswspace(s[i + len]) && s[i + len] != ';' && s[i + len] != ',' && s[i + len] != '"') len++; }
+            mask_run(s, i, len);
+        }
+    static const wchar_t *const Keys[] = { L"User = ", L"User: ", L"ClientMachine = ", L"Computer = ", L"Account Name: ", L"Account Name:\t", L"UserName = ", L"User Name: " };
+    for (int k = 0; k < (int)(sizeof(Keys) / sizeof(*Keys)); k++)
+    {
+        int kl = (int)wcslen(Keys[k]);
+        for (int i = 0; s[i]; i++)
+        {
+            if (_wcsnicmp(s + i, Keys[k], kl)) continue;
+            int at = i + kl, len = 0;
+            while (s[at + len] && !iswspace(s[at + len]) && s[at + len] != ';' && s[at + len] != ',' && s[at + len] != '"') len++;
+            if (len && !(len == 1 && s[at] == 0x2026)) mask_run(s, at, len);
+        }
+    }
+}
+
 static void events_near(int64_t t, WBuf *b)
 {
     const int64_t W = 10LL * 60 * 10000000;
@@ -1601,6 +1651,7 @@ static void events_near(int64_t t, WBuf *b)
             }
         }
         msg[k] = 0;
+        mask_names(msg);
         swprintf(line, 400, L"%ls  %-8ls %-36.36ls %5u  %ls\r\n", when + 11, evt_level_name(store->level[e]), store_str(store, store->provider[e]), store->id[e], msg);
         wb_add(b, line);
     }

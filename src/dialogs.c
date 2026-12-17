@@ -71,6 +71,9 @@ static LRESULT CALLBACK down_to_list(HWND h, UINT msg, WPARAM wp, LPARAM lp, UIN
     return DefSubclassProc(h, msg, wp, lp);
 }
 
+// The open dialog's own title, for its message boxes ("Add to filters" or "Organize filters").
+static const wchar_t *dlg_title(void) { static wchar_t t[80]; if (!GetWindowTextW(dlg, t, 80)) wcscpy_s(t, 80, L"QuickEventSearch"); return t; }
+
 static HWND add_to(HWND parent, const wchar_t *cls, const wchar_t *text, DWORD style, int x, int y, int w, int h, int id)
 {
     HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, D(x), D(y), D(w), D(h), parent, (HMENU)(INT_PTR)id, GetModuleHandleW(NULL), NULL);
@@ -396,7 +399,7 @@ static void f_ok(void)
         if (blank(wf[i].name) && !blank(wf[i].search))
         {
             list_select(i); f_load(); SetFocus(item(ID_NAME));
-            MessageBoxW(dlg, L"This filter has a search but no name. Give it a name, or clear its search to drop it.", L"Organize filters", MB_OK | MB_ICONWARNING);
+            MessageBoxW(dlg, L"This filter has a search but no name. Give it a name, or clear its search to drop it.", dlg_title(), MB_OK | MB_ICONWARNING);
             return;
         }
     // a filter whose search or macro is in error (red) is not saved as it is
@@ -407,7 +410,7 @@ static void f_ok(void)
         list_select(i); f_load(); f_store();
         if (GetWindowTextLengthW(item(ID_ERR)) > 0)
         {
-            MessageBoxW(dlg, L"This filter has a problem (in red). Correct it, or delete the filter.", L"Organize filters", MB_OK | MB_ICONWARNING);
+            MessageBoxW(dlg, L"This filter has a problem (in red). Correct it, or delete the filter.", dlg_title(), MB_OK | MB_ICONWARNING);
             return;
         }
     }
@@ -808,7 +811,8 @@ static const wchar_t *const Syntax[][2] = {
     { L"case: nocase:", L"Match case" }, { L"ww: noww:", L"Match whole words" }, { L"diacritics:", L"Match diacritical marks" },
     { L"regex:", L"A regular expression: regex:\"fail(ed|ure)\"" },
     { L"regex escapes", L"\\d \\w \\s (and \\D \\W \\S, not inside [ ]), \\b \\B, \\n \\t \\r \\f \\v \\0, \\ before a symbol; others (\\p{L}, \\x41, [:alpha:]) are errors" }, { L"case:<a b>", L"A modifier applies to a whole group" },
-    { L"count:<n>", L"At most n results" },
+    { L"count:<n>", L"At most n results (n a whole number from 1)" },
+    { L"error OR   (disk !)", L"An operator with nothing after it yet is left out while you type; at most 4096 words" },
     { L"#Fast searches" }, { L"id: level: source: log: date:", L"Fields of their own: instant, whatever the size of the index" },
     { L"words, phrases, wildcards", L"Searched in the text on every core of the processor" },
     { L"regex:\"fail(ed|ure)\"", L"Quicker with a fixed word in it: only texts with \"fail\" are tried" },

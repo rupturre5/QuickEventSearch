@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.7.5
+## Status: 1.7.6
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -109,6 +109,11 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   than finding nothing or everything; `count:` alone says its value is missing; a search has at most 4096 words
   (a huge one used gigabytes); `qes err` takes words of any length (a very long one stopped it); starting the
   program again while a dialog is open brings that dialog forward.
+- **Since 1.7.6:** the CrashForensics view hides the computer's name and the account in the events listed around a
+  crash (User =, ClientMachine = and the like); the guide and the syntax window describe operators left out while
+  typing, the 4096-word limit and count:, and quote their regex examples with |. An open Event Properties keeps
+  following its event when the live index tidies itself. A settings.json that cannot be read is kept as settings.bad.json
+  (its filters and bookmarks are not lost at the next save).
 - **Tests:** `build-native.cmd test`: 138 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
