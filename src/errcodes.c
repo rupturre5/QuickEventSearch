@@ -282,8 +282,13 @@ int err_find(const wchar_t *query, int *out, int cap)
     int exact_at = -1;
     if (nt == 1)
         for (int i = 0; i < NERRCODES && exact_at < 0; i++) if (name_is(ErrCodes[i].name, tok[0])) exact_at = i;
-    for (int i = 0; i < NERRCODES && exact_at >= 0 && found < cap; i++)
-        if (name_is(ErrCodes[i].name, tok[0])) out[found++] = i;   // the same name in several families
+    // the same name more than once: the usual code first (E_FAIL 0x80004005), the old 16-bit forms (0x800000xx) after
+    for (int pass = 0; pass < 2 && exact_at >= 0; pass++)
+        for (int i = 0; i < NERRCODES && found < cap; i++)
+        {
+            bool old = ErrCodes[i].kind == ERR_HRESULT && (ErrCodes[i].code & 0xFFFFFF00u) == 0x80000000u;
+            if (name_is(ErrCodes[i].name, tok[0]) && old == (pass == 1)) out[found++] = i;
+        }
     for (int i = 0; i < NERRCODES && found < cap; i++)
     {
         if (exact_at >= 0 && name_is(ErrCodes[i].name, tok[0])) continue;

@@ -88,7 +88,9 @@ split between the list and the event pane. The sizes are remembered.</p>
 <h2>3. Searching</h2>
 <p>Every word must be found somewhere in the event: its message, source, log, task category, event data, computer or
 user. Case and accents are ignored unless you ask (<i>cafe</i> finds <i>café</i>; Romanian ș and ț too). A number up
-to 65535 also finds that event ID.</p>
+to 65535 also finds that event ID, and a level's name (<code>critical</code>, <code>error</code>, <code>warning</code>,
+<code>information</code>, <code>verbose</code>) also finds the events of that level: <code>critical 41</code> finds the
+critical events with ID 41 (<code>msg:critical</code> looks in the text only).</p>
 <table>
 <tr><th>You type</th><th>It finds</th></tr>
 <tr><td><code>disk error</code></td><td>Events with both words</td></tr>

@@ -133,6 +133,8 @@ static JVal *opts_json(SearchOptions o)
 
 // ------------------------------------------------------------------ settings
 
+bool settings_were_bad;
+
 void settings_load(AppSettings *s)
 {
     memset(s, 0, sizeof(*s));
@@ -142,6 +144,7 @@ void settings_load(AppSettings *s)
     {   // a settings file that cannot be read is kept beside (its filters and bookmarks), not lost at the next save
         wchar_t bad[MAX_PATH]; file_path(L"settings.bad.json", bad);
         CopyFileW(path, bad, FALSE);
+        settings_were_bad = true;
     }
     s->theme = (int)jnum(o, L"Theme", 0);
     if (s->theme < 0 || s->theme >= theme_count()) s->theme = 0;

@@ -55,6 +55,7 @@ typedef struct {
 } AppSettings;
 
 void settings_load(AppSettings *s);
+extern bool settings_were_bad;   // settings_load found a settings.json it could not read (kept as settings.bad.json)
 bool settings_save(const AppSettings *s, wchar_t *err, int errcap);   // every key this app knows; other keys kept
 void settings_free(AppSettings *s);
 void settings_default_filters(AppSettings *s);

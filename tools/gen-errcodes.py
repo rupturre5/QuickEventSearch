@@ -45,6 +45,10 @@ def main():
     for name, value in entries(os.path.join(d, "winerror.h")):
         kind = KIND_WIN32 if value < 0x10000 else KIND_HRESULT
         out[(kind, value, name)] = 1
+    # the success HRESULTs winerror.h defines without a MessageId (and so below 0x10000)
+    out[(KIND_HRESULT, 0, "S_OK")] = 1
+    out[(KIND_HRESULT, 1, "S_FALSE")] = 1
+    out[(KIND_WIN32, 0, "NO_ERROR")] = 1
     for name, value in entries(os.path.join(d, "ntstatus.h")):
         out[(KIND_NTSTATUS, value, name)] = 1
     for name, value in entries(os.path.join(d, "bugcodes.h")):

@@ -84,6 +84,11 @@ int main(void)
     expect(s, L"level:error", 2);
     expect(s, L"level:critical;error", 3);
     expect(s, L"level:information", 3);          // LogAlways (0) counts as Information, as Event Viewer shows it
+    expect(s, L"critical", 1);                   // a level's name as a word: that level (or the word in the text)
+    expect(s, L"critical 41", 1);
+    expect(s, L"warning", 1);
+    expect(s, L"information", 3);
+    expect(s, L"critical 7000", 0);
     expect(s, L"log:system", 3);
     expect(s, L"log:system level:error", 1);
     expect(s, L"source:kernel-power", 1);
@@ -360,7 +365,9 @@ int main(void)
         n = err_find(L"access_denied", hits, 64);
         check(n > 3, "a name part finds codes");
         n = err_find(L"e_fail", hits, 64);
-        check(n > 1 && !strcmp(err_get(hits[0])->name, "E_FAIL"), "a code's exact name comes first");
+        check(n > 1 && !strcmp(err_get(hits[0])->name, "E_FAIL") && err_get(hits[0])->code == 0x80004005u, "a code's exact name comes first, its usual code first");
+        n = err_find(L"s_ok", hits, 64);
+        check(n >= 1 && !strcmp(err_get(hits[0])->name, "S_OK"), "S_OK is in the glossary");
         int w = -1; n = err_find(L"0x5", hits, 64);
         for (int k = 0; k < n; k++) if (err_get(hits[k])->kind == ERR_WIN32) w = hits[k];
         check(w >= 0 && err_desc(w)[0], "Windows describes ERROR_ACCESS_DENIED");

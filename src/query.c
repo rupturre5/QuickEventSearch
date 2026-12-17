@@ -45,6 +45,7 @@ typedef struct Node {
     struct Node **kids; int nkids;
     int fields;                     // Q_TEXT
     bool also_id; uint16_t idval;   // Q_TEXT: a number is also an event ID
+    int also_level;                 // Q_TEXT: a level's name (critical, error, warning, information, verbose) is also that level
     Pat pat;
     int num; int64_t lo, hi;        // Q_NUM: [lo, hi)
 } Node;
@@ -302,6 +303,8 @@ static Node *text_node(Parser *p, int fields, const wchar_t *v, SearchOptions o)
         bool digits = wcslen(v) <= 5;
         for (const wchar_t *c = v; *c && digits; c++) digits = *c >= '0' && *c <= '9';
         if (digits && _wtoi(v) <= 65535) { n->also_id = true; n->idval = (uint16_t)_wtoi(v); }
+        static const wchar_t *const Levels[] = { L"critical", L"error", L"warning", L"information", L"verbose" };
+        for (int k = 0; k < 5; k++) if (!_wcsicmp(v, Levels[k])) n->also_level = k + 1;   // "critical 41": critical events with ID 41
     }
     pat_init(p, &n->pat, v, o);
     return n;
@@ -563,6 +566,7 @@ static bool eval(Node *n, const Store *s, int i)
     case Q_TEXT:
     {
         if (n->also_id && s->id[i] == n->idval) return true;
+        if (n->also_level && (s->level[i] == 0 ? 4 : s->level[i]) == n->also_level) return true;   // LogAlways shows as Information
         Pat *pt = &n->pat;
         int f = n->fields;
         return ((f & T_MESSAGE) && pat_match(pt, s, s->message[i])) || ((f & T_SOURCE) && pat_match(pt, s, s->provider[i])) ||

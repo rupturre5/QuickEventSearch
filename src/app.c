@@ -2726,6 +2726,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         apply_theme();
         { HANDLE t = CreateThread(NULL, 0, channels_thread, NULL, 0, NULL); if (t) CloseHandle(t); }
         SetTimer(h, TIMER_POLL, 700, NULL);
+        if (settings_were_bad) tell(L"settings.json could not be read: the defaults are used, and the old file is kept as settings.bad.json.");
         return 0;
     case WM_UAHDRAWMENU: case WM_UAHDRAWMENUITEM:
         if (draw_menu_bar(msg, lp)) return 0;

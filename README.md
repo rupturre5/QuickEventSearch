@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.7.8
+## Status: 1.8.0
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -120,7 +120,11 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   does not apply a search shown in red.
 - **Since 1.7.8:** Error codes: a code's exact name (`e_fail`) comes first; a word with ( ) inside a group keeps
   its ) and | (`regex:<pipe(line|x)>` said "a ( has no )").
-- **Tests:** `build-native.cmd test`: 147 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Since 1.8.0:** a level's name as a word also finds that level, as a number finds its event ID: `critical 41`
+  finds the critical events with ID 41. The glossary has S_OK, S_FALSE and NO_ERROR; a name
+  used twice (E_FAIL) lists its usual code (0x80004005) before the old 0x800000xx one. An unreadable settings.json is now also
+  reported in the status bar at start.
+- **Tests:** `build-native.cmd test`: 153 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan

@@ -803,6 +803,7 @@ static const wchar_t *const Syntax[][2] = {
     { L"#Wildcards" }, { L"*", L"Zero or more characters" }, { L"?", L"One character" },
     { L"#Plain words" }, { L"word", L"Found in the message, source, log, task, event data, computer or user" },
     { L"4625", L"A number up to 65535 also finds that event ID" },
+    { L"critical 41", L"A level's name also finds that level: the critical events with ID 41" },
     { L"#Fields" }, { L"id: eventid:", L"Event ID: id:4624  id:4624;4625  id:4624-4634  id:>4000" },
     { L"level:", L"critical, error, warning, information, verbose (or 1-5): level:critical;error" },
     { L"source: provider:", L"The event's source: source:kernel-power" }, { L"log: channel:", L"The log: log:system  log:powershell" },
