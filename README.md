@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.8.3
+## Status: 1.8.4
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -132,11 +132,15 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   regular expression nests groups at most 50 deep (1000 never ended); `qes crash <folder>` does not print the folder's
   name (a profile folder's is an account's); the escape error lists every escape supported; the guide on exit codes
   and `[[:alpha:]]` matches the program. The syntax window shows its longest descriptions whole (with a scroll bar).
-- **Since 1.8.3:** a regular expression with a long alternation (hundreds of words) or a class of thousands of
+- **Since 1.8.3:** a regular expression with a very long alternation or a class of thousands of
   characters is stopped like any costly pattern (it ran for minutes): the status bar says the results are incomplete;
   `qes err` with an unknown code says so on the error output. The timeline report's busiest periods no longer list one
   period twice.
-- **Tests:** `build-native.cmd test`: 158 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Since 1.8.4:** an ordinary group of alternatives (`(denied|timeout|refused)`) and an ordinary class complete
+  again (1.8.3 stopped them as costly after half a second); only lists of more than 16 alternatives and classes of
+  more than 64 ranges are counted as extra work, a long text may take longer before it is given up on, and the
+  characters a scan looks at count toward the search's budget (`[\w.-]+@[\w.-]+` no longer runs past it).
+- **Tests:** `build-native.cmd test`: 160 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan

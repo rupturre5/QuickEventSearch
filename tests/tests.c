@@ -248,6 +248,15 @@ int main(void)
         h = query_run(q, b, NULL, 0, INT64_MAX, &n);
         check(!query_incomplete(q) && n == fail13, "an ordinary regex is complete");
         xfree(h); query_free(q);
+        // 1.8.3 stopped a short group of alternatives and an ordinary class as costly: both complete again
+        q = query_parse(L"regex:\"(denied|timeout|failed)\"", o, err, 300);
+        h = query_run(q, b, NULL, 0, INT64_MAX, &n);
+        check(!query_incomplete(q) && n == fail13, "a short group of alternatives is complete");
+        xfree(h); query_free(q);
+        q = query_parse(L"regex:\"[a-z]+ed\\b\"", o, err, 300);
+        h = query_run(q, b, NULL, 0, INT64_MAX, &n);
+        check(!query_incomplete(q) && n >= fail13, "an ordinary class is complete");
+        xfree(h); query_free(q);
         store_free(b);
     }
 

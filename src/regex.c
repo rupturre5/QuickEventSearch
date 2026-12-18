@@ -250,7 +250,7 @@ Regex *regex_compile(const wchar_t *pattern, bool icase, wchar_t *err, int errca
 // ------------------------------------------------------------------ matching (backtracking with continuations)
 
 typedef struct Cont { const RNode *seq; int pos; const struct Cont *next; const RNode *rep; int count, start; } Cont;
-typedef struct { const wchar_t *s; int n; bool icase; int steps; int depth; int64_t chars; } M;
+typedef struct { const wchar_t *s; int n; bool icase; int steps; int depth; int64_t chars; int cap; } M;   // cap: the steps one text may take
 
 static bool word(wchar_t c) { return c == '_' || IsCharAlphaNumericW(c); }
 
@@ -264,7 +264,7 @@ static wchar_t fold(const M *m, wchar_t c)
 static bool in_class(M *m, const RNode *c, wchar_t ch)
 {
     bool hit = false;
-    m->steps += c->nranges >> 4;   // a class of thousands of ranges costs its size (the search's budget counts it)
+    if (c->nranges > 64) m->steps += c->nranges >> 4;   // a class of thousands of ranges costs its size (an ordinary one nothing)
     wchar_t l = ch, u = ch;
     if (m->icase) { l = fold(m, ch); u = (wchar_t)towupper(ch); }   // once, not once per range
     for (int k = 0; k < c->nranges && !hit; k++)
@@ -298,8 +298,9 @@ static bool match_group(M *m, const RNode *g, int i, const Cont *after)
     // A repeated group recurses one frame per character consumed: cap the depth so (a|b)* on long
     // content cannot blow the 256 KB worker stack -- it fails the match instead of crashing.
     if (++m->depth > 1000) { m->depth--; return false; }
-    m->steps += g->nalts;   // each alternative tried is work: a | of a thousand words is counted as such
-    if (m->steps > 2000000) { m->depth--; return false; }
+    // a long list of alternatives is work at every position: a | of a thousand words is counted (a short one, as
+    // (denied|timeout|refused), costs no more than it did)
+    if (g->nalts > 16) { m->steps += g->nalts >> 2; if (m->steps > m->cap) { m->depth--; return false; } }
     bool ok = false;
     for (int k = 0; k < g->nalts; k++)
     {
@@ -313,7 +314,7 @@ static bool match_group(M *m, const RNode *g, int i, const Cont *after)
 // Repetition of atom a (count done so far) at i, then the rest (after).
 static bool match_rep(M *m, const RNode *a, int count, int i, const Cont *after, int last)
 {
-    if (++m->steps > 2000000) return false;   // a pathological pattern: give up rather than hang
+    if (++m->steps > m->cap) return false;   // a pathological pattern: give up rather than hang
     bool more = a->max < 0 || count < a->max;
     bool enough = count >= a->min;
     if (a->type == R_GROUP)
@@ -394,15 +395,19 @@ bool regex_match(const Regex *re, const wchar_t *s, int n)
 {
     Regex *w = (Regex *)re;   // the shared count only (the search's threads add to it)
     if (w->spent > SEARCH_STEPS) return false;
-    M m = { s, n, re->icase, 0, 0, 0 };
+    M m = { s, n, re->icase, 0, 0, 0, 2000000 + (n > 1000000 ? 16000000 : n * 16) };   // a long text may take longer
     bool found = false;
     for (int start = 0; start <= n && !found; start++)
     {
         found = match_group(&m, re->root, start, NULL);
-        if (m.steps > 2000000) break;
+        if (m.steps > m.cap) break;
     }
-    if (m.steps > 2000000) InterlockedExchange64(&w->spent, SEARCH_STEPS + 1);   // a text given up on: the results are incomplete (said in red)
-    else if (m.steps > 1000) InterlockedAdd64(&w->spent, m.steps);
+    if (m.steps > m.cap) InterlockedExchange64(&w->spent, SEARCH_STEPS + 1);   // a text given up on: the results are incomplete (said in red)
+    else
+    {   // the characters the scans looked at count too (a [\w.-]+@ tried at every position of a long text)
+        int64_t cost = m.steps + (m.chars >> 4);
+        if (cost > 1000) InterlockedAdd64(&w->spent, cost);
+    }
     return found;
 }
 
