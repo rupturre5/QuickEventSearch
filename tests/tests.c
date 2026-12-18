@@ -180,6 +180,7 @@ int main(void)
     check(count(s, L"date:notadate") < 0, "a bad date is an error");
     check(count(s, L"date:2026-12-03T24") < 0 && count(s, L"date:2026-12-03T99") < 0 && count(s, L"date:2026-12-03T12:60") < 0,
           "an hour past 23 or a minute past 59 is a bad date (it went on into the next days)");
+    check(count(s, L"date:past999999999days") == 7 && count(s, L"date:next999999999years") == 0, "a huge relative date is since 1601 (or until the end), not reversed");
     expect(s, L"source:\"Service Control Manager\";eventlog", 2);   // a list with a quoted value: each value
     expect(s, L"source:eventlog;\"Service Control Manager\"", 2);
     expect(s, L"source:\"Service Control Manager\";", 1);

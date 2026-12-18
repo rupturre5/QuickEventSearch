@@ -221,8 +221,11 @@ static bool date_interval(const wchar_t *s, int n, int64_t *lo, int64_t *hi)
             // a count that big would overflow cnt * secs (signed overflow is undefined; in practice it wrapped the
             // interval to nonsense): saturate the span instead
             int64_t span = cnt > INT64_MAX / secs ? INT64_MAX : cnt * secs;
-            if (back) { *lo = ts - span; *hi = ts + 1; }
-            else if (fwd) { *lo = ts; *hi = span > INT64_MAX - ts ? INT64_MAX : ts + span; }
+            // and the times a FILETIME can hold (1601 to about 30828): past999999999days is "since 1601", not a
+            // time that wrapped round to after its end ("the range is reversed")
+            const int64_t first = -11644473600LL, last = (INT64_MAX - 116444736000000000LL) / 10000000;
+            if (back) { *lo = span > ts - first ? first : ts - span; *hi = ts + 1; }
+            else if (fwd) { *lo = ts; *hi = span > last - ts ? last : ts + span; }
             else { *lo = ts - secs; *hi = ts + 1; }
             return true;
         }

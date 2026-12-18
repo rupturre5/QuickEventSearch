@@ -1,3 +1,6 @@
 # Build output: build-native.cmd recreates it (dist is kept: the ready-to-run program, setup and guide)
 bin/
 obj/
+
+# indexes made by test runs (they hold event-log contents)
+*.qes

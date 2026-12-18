@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.9.0
+## Status: 1.8.5
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -140,7 +140,7 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   again (1.8.3 stopped them as costly after half a second); only lists of more than 16 alternatives and classes of
   more than 64 ranges are counted as extra work, a long text may take longer before it is given up on, and the
   characters a scan looks at count toward the search's budget (`[\w.-]+@[\w.-]+` no longer runs past it).
-- **Since 1.9.0:** the uninstaller's "delete your index and settings" deletes the real data folder
+- **Since 1.8.5:** the uninstaller's "delete your index and settings" deletes the real data folder
   (`%LOCALAPPDATA%\QuickEventSearch`; it deleted an empty `data` folder in the install folder), and setup no longer
   makes that folder; with regex on, a pattern that starts with `(` and goes on after its `)` (`regex:<(ab)+>`) is a
   pattern, not a group of the search; the window's place and column widths are saved when Windows ends the session;
@@ -150,8 +150,9 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   arguments; each build makes the guide again (1.8.4 shipped the 1.8.3 guide); a list with a quoted value
   (`source:"Service Control Manager";disk`, as Filter Current Log writes it) finds each value (it found nothing);
   `level:information` finds the events of a provider's own level (above 5) shown as Information; `date:` with an
-  hour past 23 or a minute past 59 is a bad date (it went on into the next days).
-- **Tests:** `build-native.cmd test`: 173 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+  hour past 23 or a minute past 59 is a bad date (it went on into the next days); a huge relative date (`date:past999999999days`) is "since 1601" (it said the range was reversed);
+  the guide says which levels `level:` finds (0 and a provider's own numbers above 5 are Information).
+- **Tests:** `build-native.cmd test`: 174 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan
