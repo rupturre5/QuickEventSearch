@@ -181,6 +181,10 @@ int main(void)
     check(count(s, L"date:notadate") < 0, "a bad date is an error");
     check(count(s, L"date:2026-12-03T24") < 0 && count(s, L"date:2026-12-03T99") < 0 && count(s, L"date:2026-12-03T12:60") < 0,
           "an hour past 23 or a minute past 59 is a bad date (it went on into the next days)");
+    check(count(s, L"date:2026-12-00") < 0 && count(s, L"date:2026-00") < 0 && count(s, L"date:2026-00-00") < 0, "a month or day 00 is a bad date");
+    check(count(s, L"id:18446744073709551616") < 0 && count(s, L"level:18446744073709551617") < 0, "a number of 2^64 or more is bad, not wrapped");
+    check(count(s, L"warning OR OR error") == count(s, L"warning | error") && count(s, L"warning | OR error") == count(s, L"warning | error")
+          && count(s, L"warning OR OR OR error") == count(s, L"warning | error"), "a doubled OR is one OR");
     check(count(s, L"date:past999999999days") == 7 && count(s, L"date:next999999999years") == 0, "a huge relative date is since 1601 (or until the end), not reversed");
     expect(s, L"source:\"Service Control Manager\";eventlog", 2);   // a list with a quoted value: each value
     expect(s, L"source:eventlog;\"Service Control Manager\"", 2);

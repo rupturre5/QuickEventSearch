@@ -370,7 +370,8 @@ static void f_store(void)
     if (loading || i < 0 || i >= nwf) return;
     Filter *x = &wf[i];
     xfree(x->name); xfree(x->search); xfree(x->macro);
-    x->name = text_of(ID_NAME); x->search = text_of(ID_SEARCH);
+    wchar_t *nm = text_of(ID_NAME); x->name = trim_dup(nm); xfree(nm);   // "Network " is "Network": one name, refused twice
+    x->search = text_of(ID_SEARCH);
     wchar_t *m = text_of(ID_MACRO); x->macro = trim_dup(m); xfree(m);
     x->opts = get_opts(ID_O_CASE);
     list_rename(i, x->name);
@@ -472,7 +473,10 @@ static void f_command(int id, int code)
         break;
     case ID_UP: if (i > 0) { swap_items(wf, sizeof(*wf), i, i - 1); f_fill(); list_select(i - 1); f_load(); } break;
     case ID_DOWN: if (i >= 0 && i + 1 < nwf) { swap_items(wf, sizeof(*wf), i, i + 1); f_fill(); list_select(i + 1); f_load(); } break;
-    case ID_DEFAULTS: f_defaults(); f_fill(); f_load(); break;
+    case ID_DEFAULTS:
+        if (MessageBoxW(dlg, L"Put the built-in filters back in place of this list? Your own filters are removed too (Cancel in this window keeps them).",
+                        dlg_title(), MB_OKCANCEL | MB_ICONQUESTION) == IDOK) { f_defaults(); f_fill(); f_load(); }
+        break;
     case IDOK: f_ok(); break;
     case IDCANCEL: done = true; break;
     }

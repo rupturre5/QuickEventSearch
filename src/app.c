@@ -1161,7 +1161,7 @@ static void update_menu(HMENU m)
 {
     EnableMenuItem(m, CMD_BACK, MF_BYCOMMAND | (navpos > 0 ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(m, CMD_FORWARD, MF_BYCOMMAND | (navpos + 1 < nnav ? MF_ENABLED : MF_GRAYED));
-    bool sel = selected_hit() >= 0;
+    bool sel = view_mode == 0 && selected_hit() >= 0;   // the Events list's: hidden in the other views
     UINT e = MF_BYCOMMAND | (sel ? MF_ENABLED : MF_GRAYED);
     EnableMenuItem(m, CMD_PROPERTIES, e); EnableMenuItem(m, CMD_COPY, e); EnableMenuItem(m, CMD_COPY_XML, e);
     EnableMenuItem(m, CMD_FILTER_SOURCE, e); EnableMenuItem(m, CMD_FILTER_ID, e); EnableMenuItem(m, CMD_AROUND, e);
@@ -1373,7 +1373,6 @@ static void timeline_report(void)
     else MessageBoxW(hwnd, err, L"QuickEventSearch", MB_ICONWARNING);
 }
 
-static void set_view(int k);
 static void filter_by(bool with_id)
 {
     int e = selected_hit();
@@ -1383,7 +1382,6 @@ static void filter_by(bool with_id)
     wb_add(&b, L"source:"); quoted(&b, store_str(store, store->provider[e]));
     if (with_id) { wchar_t t[24]; swprintf(t, 24, L" id:%u", store->id[e]); wb_add(&b, t); }
     ReleaseSRWLockShared(&lock);
-    if (view_mode) set_view(0);   // chosen in CrashForensics or Error codes: show the events it finds
     set_search(b.s);
     commit_search();
     wb_free(&b);
@@ -1903,6 +1901,15 @@ static void command(int id)
 {
     if (dlg_busy() && id != CMD_EXIT && id != CMD_SHOW && id != CMD_REFRESH) return;   // one dialog at a time
     Theme t = theme_now();
+    // the actions on an event or on the events found act on the Events list: in CrashForensics or Error codes its
+    // selection is hidden and unrelated to what is shown, so they do nothing there (Filter by this source filtered
+    // by a hidden event)
+    if (view_mode && (id == CMD_PROPERTIES || id == CMD_COPY || id == CMD_COPY_XML || id == CMD_FILTER_SOURCE || id == CMD_FILTER_ID ||
+                      id == CMD_AROUND || id == CMD_EXPORT_CSV || id == CMD_EXPORT_XML))
+    {
+        status(L"That acts on an event of the Events list: open Events (Ctrl+Shift+E) and choose one.");
+        return;
+    }
     switch (id)
     {
     case CMD_EXIT:

@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.8.6
+## Status: 1.8.7
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -157,11 +157,18 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   group; Esc that closes a menu no longer also clears the search. Crash reports: a cut-short program dump whose list of
   modules is gone, or a "PAGEDU64" file with no Windows build, makes no crash; a module's version is only the event's or
   the dump's (none when neither has it, never the file's now); a program's finding shows the stack of a crash in the
-  module it names (python.exe showed one crash's module with another's stack); Filter by this source or ID
-  chosen in CrashForensics shows the events it finds; Settings refuses a number of days that is not a whole number
+  module it names (python.exe showed one crash's module with another's stack); Settings refuses a number of days that is not a whole number
   (`1.5` was read as 1 and the index dropped its older events); a copied program dump is dated by the time it holds,
   not by the copy.
-- **Tests:** `build-native.cmd test`: 180 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Since 1.8.7:** the actions on an event (Event Properties, Copy, Filter by this source or ID, Events around, Save
+  as CSV/XML) are greyed out in the menus and only show a note in CrashForensics and Error codes (they acted on a hidden, unrelated event
+  of the Events list); two crashes of one program a minute apart each keep their own dump in the computer-wide
+  analysis (one was lost when the events of that time were not indexed); a dump is matched to its own event by the
+  process ID. Filter names are trimmed, so `Network` and `Network ` are refused as one name; Restore defaults in Organize
+  filters asks first and the guide says it removes your own filters too. A number of 2^64 or more is a bad number (it
+  wrapped round to 0); a month or day 00 is a bad date; a doubled OR (`OR OR`, `| OR`) is one OR; the guide says an
+  update drops the events a log overwrote.
+- **Tests:** `build-native.cmd test`: 183 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan

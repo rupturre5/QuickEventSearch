@@ -29,8 +29,9 @@ static bool parse_long(const wchar_t *s, int n, int64_t *v)
     for (; k < n; k++)
     {
         if (s[k] < '0' || s[k] > '9') return false;
-        x = x * 10 + (uint64_t)(s[k] - '0');
-        if (x > (uint64_t)INT64_MAX + (neg ? 1 : 0)) return false;
+        uint64_t dg = (uint64_t)(s[k] - '0');
+        if (x > ((uint64_t)INT64_MAX - dg) / 10) return false;   // checked before it grows: 2^64 wrapped round to 0
+        x = x * 10 + dg;
     }
     *v = neg ? (int64_t)(0 - x) : (int64_t)x;
     return true;
@@ -101,7 +102,7 @@ static bool literal_date(const wchar_t *s, int n, int64_t *lo, int64_t *hi)
     else { nums[0] = dp; lens[0] = dn; cnt = 1; }
     for (int k = 0; k < cnt; k++) if (!all_digits(nums[k], lens[k])) return false;
 #define P(k) to_int(nums[k], lens[k])
-    int y, mo = 0, d = 0;
+    int y, mo = -1, d = -1;   // -1: not written (a month or day written as 00 is a bad date)
     if (cnt == 1) y = P(0);
     else if (cnt == 2 && lens[0] == 4) { y = P(0); mo = P(1); }
     else if (cnt == 2 && lens[1] == 4) { y = P(1); mo = P(0); }
@@ -116,9 +117,9 @@ static bool literal_date(const wchar_t *s, int n, int64_t *lo, int64_t *hi)
     else return false;
 #undef P
     if (y < 1000 || y > 9999) return false;
-    if (mo == 0) return span(ymd(y, 1, 1), ymd(y + 1, 1, 1), lo, hi);
+    if (mo < 0) return span(ymd(y, 1, 1), ymd(y + 1, 1, 1), lo, hi);
     if (mo < 1 || mo > 12) return false;
-    if (d == 0) return span(ymd(y, mo, 1), lt_add_months(ymd(y, mo, 1), 1), lo, hi);
+    if (d < 0) return span(ymd(y, mo, 1), lt_add_months(ymd(y, mo, 1), 1), lo, hi);
     if (!valid_date(y, mo, d)) return false;
     LocalTime a = ymd(y, mo, d);
     if (!tp) return span(a, lt_add_days(a, 1), lo, hi);

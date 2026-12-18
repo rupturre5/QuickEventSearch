@@ -494,6 +494,7 @@ static Node *or_list(Parser *p, int group)
         skip(p);
         if (p->i >= p->n || (group && (p->s[p->i] == '>' || p->s[p->i] == ')'))) break;   // an OR with nothing after it (still being typed): no "or anything"
         if (p->s[p->i] == '|') continue;   // "a || b": the empty alternative is no "or anything" either
+        { int at = p->i; if (keyword(p, L"OR")) { p->i = at; continue; } }   // "a OR OR b", "a | OR b": the same
         Node *k = unary(p, group);
         if (p->empty) { node_free(k); continue; }
         if (first_empty) { node_free(first); first = k; first_empty = false; continue; }

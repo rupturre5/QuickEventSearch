@@ -117,7 +117,7 @@ logged time, levels, sources, event IDs (<code>1,3,5-99,-76</code>: a minus excl
 Warnings, Application crashes, Unexpected shutdowns, Start-up and shutdown, Sign-ins, Failed sign-ins, Services,
 Windows Update, Installs, PowerShell, Disks and storage, Network. Each has a <b>macro</b>: type <code>crash:</code>,
 <code>bsod:</code>, <code>boot:</code>, <code>logon:</code> in a search; <code>crash:notepad</code> means both. Add your
-own with Search › Add to filters, change them in Organize filters. Deleting a built-in filter asks first (its macro stops working); Restore defaults brings the built-in filters back.</p>
+own with Search › Add to filters, change them in Organize filters. Deleting a built-in filter asks first (its macro stops working); Restore defaults asks, then puts the built-in filters back in place of the list: your own filters are removed too (Cancel in that window keeps them). A name's spaces at either end are dropped, so two names that differ only by them are refused as the same.</p>
 <p><b>When</b> limits the search to the last hour, 4 hours, day, week or year. The index keeps 90 days by default; for
 Last year set <i>Keep events of the last 365 days</i> in Settings.</p>
 <p><b>History</b> (Ctrl+H) keeps the searches you used; Back and Forward (Alt+Left, Alt+Right) move between them.
@@ -309,8 +309,9 @@ time it ended (Exit, from the menu or the tray; the window closed while Close to
 <b>»</b> at its end (and in the Tools menu).</li>
 <li><b>Old events are missing</b>: the index keeps 90 days by default (Settings); a log can also be smaller than
 that (Log Properties shows its size and what happens when it is full).</li>
-<li><b>The XML of an event says it is no longer in the log</b>: the log overwrote or was cleared after it was indexed;
-the index still has its message and data.</li>
+<li><b>The XML of an event says it is no longer in the log</b>: the log overwrote it, or was cleared, after it was
+indexed; the index still has its message and data until its next update, which drops the events the log no longer
+holds (so a small log that fills fast keeps few events in the index too: Log Properties shows its size).</li>
 <li><b>The index seems wrong</b>: Settings › Rebuild the index.</li>
 <li><b>CrashForensics names no driver for a blue screen</b>: Windows kept no dump (the tab's crash dump settings say
 why and what to change), or the dump is in C:\Windows\Minidump and needs administrator rights (File › Restart as

@@ -204,6 +204,7 @@ typedef struct {
     uint32_t code; uint64_t p[4]; bool has_p;
     wchar_t app[96], module[96], module_path[MAX_PATH], app_path[MAX_PATH], detail[160];
     wchar_t module_version[48];   // the module's version when it crashed (the event's or the dump's), not the file's now
+    uint32_t pid;                 // the crashed process (event 1000's, the dump's): matches a dump to its own event
     wchar_t source[96];       // where it was seen
     bool power_button, merged, from_dump;
     int addr_hit;             // the culprit came from a parameter that is an address (1) or the stack (0)
@@ -383,6 +384,7 @@ static void from_events(Store *s, SRWLOCK *lock, Incidents *l, int64_t *oldest)
             data_value(data, 4, in->module_version, 48);
             data_value(data, 6, v, 300); in->code = (uint32_t)hex(v);
             data_value(data, 10, in->app_path, MAX_PATH);
+            data_value(data, 8, v, 300); in->pid = (uint32_t)hex(v);
             data_value(data, 11, in->module_path, MAX_PATH);
         }
         else if (id == 1026 && is(prov, L".NET Runtime"))
@@ -765,7 +767,13 @@ static void analyze_dump(const wchar_t *path, Incidents *l, wchar_t *notes, int 
         wchar_t img[MAX_PATH] = L"";
         IDebugSystemObjects4 *so = NULL;
         g.client->lpVtbl->QueryInterface(g.client, &IID_IDebugSystemObjects4, (void **)&so);
-        if (so) { so->lpVtbl->GetCurrentProcessExecutableNameWide(so, img, MAX_PATH, NULL); so->lpVtbl->Release(so); }
+        if (so)
+        {
+            ULONG spid = 0;
+            so->lpVtbl->GetCurrentProcessExecutableNameWide(so, img, MAX_PATH, NULL);
+            if (SUCCEEDED(so->lpVtbl->GetCurrentProcessSystemId(so, &spid))) in->pid = spid;
+            so->lpVtbl->Release(so);
+        }
         ULONG nmod = 0, nunl = 0;
         if (!img[0] && SUCCEEDED(g.symbols->lpVtbl->GetNumberModules(g.symbols, &nmod, &nunl)))
             for (ULONG i = 0; i < nmod && !img[0]; i++)
@@ -947,12 +955,22 @@ static void merge_bsods(Incidents *l)
     {
         Incident *d = &l->v[i];
         if (d->merged || d->kind != IN_APP || !d->from_dump) continue;
+        // its own event: the same process when both know it, else the nearest in time (two crashes of one program
+        // a minute apart each keep their own dump; the first match took the other's)
+        int best = -1; int64_t best_dt = 5 * MINUTE;
         for (int j = 0; j < l->n; j++)
         {
             Incident *e = &l->v[j];
             if (i == j || e->merged || e->kind != IN_APP || e->from_dump) continue;
             int64_t dt = d->time > e->time ? d->time - e->time : e->time - d->time;
             if (dt >= 5 * MINUTE || !is(d->app, e->app) || (d->code && e->code && d->code != e->code)) continue;
+            if (d->pid && e->pid && d->pid != e->pid) continue;
+            if (d->pid && e->pid == d->pid) { best = j; break; }
+            if (dt < best_dt) { best_dt = dt; best = j; }
+        }
+        for (int j = best; j >= 0; j = -1)
+        {
+            Incident *e = &l->v[j];
             if (d->module[0] && !core_module(d->module)) { copy(e->module, 96, d->module, -1); copy(e->module_path, MAX_PATH, d->module_path, -1); copy(e->module_version, 48, d->module_version, -1); }
             if (d->detail[0]) copy(e->detail, 160, d->detail, -1);
             e->from_dump = true;
@@ -971,6 +989,8 @@ static void merge_bsods(Incidents *l)
         {
             Incident *b = &l->v[j];
             if (i == j || b->merged || b->kind != IN_APP || !wcscmp(b->source, L"WER report")) continue;
+            if (a->from_dump && b->from_dump) continue;   // two dumps are two crashes (one was lost with its report)
+            if (a->pid && b->pid && a->pid != b->pid) continue;
             int64_t dt = a->time > b->time ? a->time - b->time : b->time - a->time;
             if (dt < 5 * MINUTE && is(a->app, b->app)) { a->merged = true; break; }
         }
