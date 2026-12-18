@@ -317,6 +317,7 @@ static bool save_settings(const AppSettings *s)
 // ------------------------------------------------------------------ filters
 
 static Filter *wf; static int nwf;
+static int wf_active = -1;   // the filter chosen in the main window, followed through moves (renaming it kept it no more)
 static AppSettings *fs;
 static bool f_saved;
 
@@ -331,6 +332,7 @@ static void f_drop(int i)
     xfree(wf[i].name); xfree(wf[i].search); xfree(wf[i].macro);
     memmove(wf + i, wf + i + 1, (size_t)(nwf - i - 1) * sizeof(*wf));
     nwf--;
+    if (wf_active == i) wf_active = -1; else if (wf_active > i) wf_active--;
 }
 static void f_clear(void) { while (nwf) f_drop(nwf - 1); xfree(wf); wf = NULL; }
 static void f_defaults(void)
@@ -431,8 +433,8 @@ static void f_ok(void)
     for (int i = nwf - 1; i >= 0; i--) if (blank(wf[i].name)) f_drop(i);
     if (nwf == 0) f_defaults();
     const wchar_t *active = fs->filter >= 0 && fs->filter < fs->nfilters ? fs->filters[fs->filter].name : L"";
-    int idx = 0;
-    for (int i = 0; i < nwf; i++) if (!wcscmp(wf[i].name, active)) { idx = i; break; }
+    int idx = wf_active >= 0 && wf_active < nwf ? wf_active : 0;   // the same filter, renamed or moved
+    if (wf_active < 0) for (int i = 0; i < nwf; i++) if (!wcscmp(wf[i].name, active)) { idx = i; break; }   // after Restore defaults
     AppSettings w = *fs;
     w.filters = wf; w.nfilters = nwf; w.filter = idx;
     if (!save_settings(&w)) return;
@@ -471,8 +473,8 @@ static void f_command(int id, int code)
             f_drop(i); f_fill(); f_load();
         }
         break;
-    case ID_UP: if (i > 0) { swap_items(wf, sizeof(*wf), i, i - 1); f_fill(); list_select(i - 1); f_load(); } break;
-    case ID_DOWN: if (i >= 0 && i + 1 < nwf) { swap_items(wf, sizeof(*wf), i, i + 1); f_fill(); list_select(i + 1); f_load(); } break;
+    case ID_UP: if (i > 0) { swap_items(wf, sizeof(*wf), i, i - 1); wf_active = wf_active == i ? i - 1 : wf_active == i - 1 ? i : wf_active; f_fill(); list_select(i - 1); f_load(); } break;
+    case ID_DOWN: if (i >= 0 && i + 1 < nwf) { swap_items(wf, sizeof(*wf), i, i + 1); wf_active = wf_active == i ? i + 1 : wf_active == i + 1 ? i : wf_active; f_fill(); list_select(i + 1); f_load(); } break;
     case ID_DEFAULTS:
         if (MessageBoxW(dlg, L"Put the built-in filters back in place of this list? Your own filters are removed too (Cancel in this window keeps them).",
                         dlg_title(), MB_OKCANCEL | MB_ICONQUESTION) == IDOK) { f_defaults(); f_fill(); f_load(); }
@@ -486,6 +488,7 @@ bool dlg_filters(HWND owner, const Theme *t, AppSettings *s, const wchar_t *add_
 {
     th = t; fs = s; f_saved = false; f_cur = -1;
     for (int i = 0; i < s->nfilters; i++) f_push(s->filters[i].name, s->filters[i].search, s->filters[i].macro, s->filters[i].opts);
+    wf_active = s->filter >= 0 && s->filter < s->nfilters ? s->filter : -1;
     if (add_search)
     {
         wchar_t *name = trim_dup(add_search);

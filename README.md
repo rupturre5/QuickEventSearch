@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.8.7
+## Status: 1.8.8
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -168,7 +168,13 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   filters asks first and the guide says it removes your own filters too. A number of 2^64 or more is a bad number (it
   wrapped round to 0); a month or day 00 is a bad date; a doubled OR (`OR OR`, `| OR`) is one OR; the guide says an
   update drops the events a log overwrote.
-- **Tests:** `build-native.cmd test`: 183 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Since 1.8.8:** Save the events found as CSV/XML is greyed in CrashForensics and Error codes too; with regex on, a
+  repeat count above 100000 (`a{1,1000000}`) or a repeat of a repeat (`a{1,2}{3}`, `a+{2}`) is an error (it was read as
+  text and found nothing); a number of 2^63 or more is bad in every field, `count:` too (`id:9223372036854775807` said
+  the range is reversed); `date:pastdays` with no number is a bad date; `qes latest <log> <n>` with n of 2^63 or more
+  is a usage error, as `message` and `xml`; renaming or moving the chosen filter in Organize filters keeps it chosen
+  (it switched to Everything).
+- **Tests:** `build-native.cmd test`: 185 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan

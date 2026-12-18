@@ -1165,6 +1165,8 @@ static void update_menu(HMENU m)
     UINT e = MF_BYCOMMAND | (sel ? MF_ENABLED : MF_GRAYED);
     EnableMenuItem(m, CMD_PROPERTIES, e); EnableMenuItem(m, CMD_COPY, e); EnableMenuItem(m, CMD_COPY_XML, e);
     EnableMenuItem(m, CMD_FILTER_SOURCE, e); EnableMenuItem(m, CMD_FILTER_ID, e); EnableMenuItem(m, CMD_AROUND, e);
+    UINT ev = MF_BYCOMMAND | (view_mode == 0 ? MF_ENABLED : MF_GRAYED);   // the events found: the Events list's
+    EnableMenuItem(m, CMD_EXPORT_CSV, ev); EnableMenuItem(m, CMD_EXPORT_XML, ev);
     bool saved = false;
     const wchar_t *log = item_log(menu_item ? menu_item : TreeView_GetSelection(htree), &saved);
     UINT l = MF_BYCOMMAND | (log ? MF_ENABLED : MF_GRAYED), lc = MF_BYCOMMAND | (log && !saved ? MF_ENABLED : MF_GRAYED);

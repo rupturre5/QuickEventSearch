@@ -14,6 +14,8 @@
 //   count:<n>         at most n results
 #include "qes.h"
 #include "regex.h"
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -401,9 +403,11 @@ static Node *term(Parser *p, int group)
     {
         p->i += 6;
         bool q; wchar_t *v = word(p, group, &q);
-        p->limit = _wtoi(v);
         bool whole = v[0] != 0;
         for (const wchar_t *c = v; *c && whole; c++) whole = *c >= '0' && *c <= '9';
+        errno = 0; long long lv = wcstoll(v, NULL, 10);
+        if (errno == ERANGE) whole = false;   // a number too big for any field is a bad one, as id: says
+        p->limit = lv > INT_MAX ? INT_MAX : (int)lv;
         if (!v[0]) fail(p, L"%ls", L"A value is missing: count:");   // as id: or level: alone
         else if (!whole || p->limit <= 0) fail(p, L"Bad count (a whole number from 1): count:%ls", v);
         xfree(v);

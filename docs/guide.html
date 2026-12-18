@@ -104,7 +104,7 @@ the critical events with ID 41, and also the events whose text holds both words;
 <tr><td><code>crash:</code></td><td>The Application crashes filter, as a macro</td></tr>
 <tr><td><code>regex:"fail(ed|ure)"</code></td><td>A regular expression: <code>. * + ? {n,m} [ ] [^ ] ( ) (?: ) | ^ $</code>; the escapes
 <code>\d \w \s</code> (and <code>\D \W \S</code>, not inside <code>[ ]</code>), <code>\b \B</code>, <code>\n \t \r \f \v \0</code>, and
-<code>\</code> before a symbol (<code>\. \( \\</code>). Others, such as <code>\p{L}</code>, <code>\x41</code> or a class such as <code>[[:alpha:]]</code>, are reported as errors.</td></tr>
+<code>\</code> before a symbol (<code>\. \( \\</code>). Others, such as <code>\p{L}</code>, <code>\x41</code> or a class such as <code>[[:alpha:]]</code>, are reported as errors, as are a repeat count above 100000 and a repeat of a repeat (<code>a{1,2}{3}</code>; write <code>(?:a{1,2}){3}</code>).</td></tr>
 </table>
 <p>The Search menu has the options Match case (Ctrl+I), Match whole word (Ctrl+B), Match diacritics (Ctrl+M) and
 Enable regex (Ctrl+R); Match whole word holds for words and phrases, not for wildcards or regular expressions. With Enable regex each word of the search is a regular expression, and the search language

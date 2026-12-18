@@ -271,7 +271,7 @@ int wmain(int argc, wchar_t **argv)
         {   // a whole number from 1; more than a log can hold reads the whole log
             wchar_t *end; errno = 0;
             long long v = wcstoll(argv[3], &end, 10);
-            if (end == argv[3] || *end || v <= 0) return usage();
+            if (end == argv[3] || *end || v <= 0 || errno == ERANGE) return usage();   // 2^63 or more, as message and xml
             max = errno == ERANGE || v > 100000000 ? 100000000 : (int)v;
         }
         if (!log_exists(argv[2])) return 1;

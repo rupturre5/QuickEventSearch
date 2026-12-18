@@ -185,6 +185,10 @@ int main(void)
     check(count(s, L"id:18446744073709551616") < 0 && count(s, L"level:18446744073709551617") < 0, "a number of 2^64 or more is bad, not wrapped");
     check(count(s, L"warning OR OR error") == count(s, L"warning | error") && count(s, L"warning | OR error") == count(s, L"warning | error")
           && count(s, L"warning OR OR OR error") == count(s, L"warning | error"), "a doubled OR is one OR");
+    check(count(s, L"regex:<a{1,4294967296}>") < 0 && count(s, L"regex:<a{0,1000000}>") < 0 && count(s, L"regex:<a{1,2}{3}>") < 0
+          && count(s, L"regex:<a+{2}>") < 0, "a repeat count above 100000, or a repeat of a repeat, is an error (not text that finds nothing)");
+    check(count(s, L"count:18446744073709551616") < 0 && count(s, L"id:9223372036854775807") < 0 && count(s, L"date:pastdays") < 0,
+          "count: of 2^64, id: of 2^63-1 and pastdays (no number) are bad");
     check(count(s, L"date:past999999999days") == 7 && count(s, L"date:next999999999years") == 0, "a huge relative date is since 1601 (or until the end), not reversed");
     expect(s, L"source:\"Service Control Manager\";eventlog", 2);   // a list with a quoted value: each value
     expect(s, L"source:eventlog;\"Service Control Manager\"", 2);

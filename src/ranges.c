@@ -30,7 +30,8 @@ static bool parse_long(const wchar_t *s, int n, int64_t *v)
     {
         if (s[k] < '0' || s[k] > '9') return false;
         uint64_t dg = (uint64_t)(s[k] - '0');
-        if (x > ((uint64_t)INT64_MAX - dg) / 10) return false;   // checked before it grows: 2^64 wrapped round to 0
+        if (x > ((uint64_t)INT64_MAX - 1 - dg) / 10) return false;   // checked before it grows: 2^64 wrapped round to 0;
+                                                                   // 2^63-1 is the end of every range (it read as reversed)
         x = x * 10 + dg;
     }
     *v = neg ? (int64_t)(0 - x) : (int64_t)x;
@@ -210,6 +211,7 @@ static bool date_interval(const wchar_t *s, int n, int64_t *lo, int64_t *hi)
         }
         if (unit < 0) continue;
         bool has_n = k > wl;
+        if (!has_n && u[un - 1] == 's' && un > (int)wcslen(units[unit])) return false;   // "pastdays": how many?
         int64_t cnt = 1;
         if (has_n && !parse_long(s + wl, k - wl, &cnt)) return false;
         static const int64_t secs_of[] = { 365LL * 86400, 30LL * 86400, 7LL * 86400, 86400, 3600, 60, 60, 1, 1 };

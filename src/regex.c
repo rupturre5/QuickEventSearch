@@ -163,7 +163,7 @@ static RNode *parse_atom(RP *p)
 static bool parse_int(RP *p, int *v)
 {
     int s = p->i, x = 0;
-    while (p->i < p->n && iswdigit(p->p[p->i]) && x < 100000) x = x * 10 + (p->p[p->i++] - '0');
+    while (p->i < p->n && iswdigit(p->p[p->i])) { if (x <= 100000) x = x * 10 + (p->p[p->i] - '0'); p->i++; }   // all its digits
     *v = x;
     return p->i > s;
 }
@@ -185,6 +185,7 @@ static void parse_quant(RP *p, RNode *a)
         if (p->i < p->n && p->p[p->i] == ',') { p->i++; if (!parse_int(p, &hi)) hi = -1; }
         if (p->i >= p->n || p->p[p->i] != '}') { p->i = save; return; }
         p->i++;
+        if (lo > 100000 || hi > 100000) { p->err = L"a repeat count above 100000"; return; }   // it was read as text and found nothing
         if (hi >= 0 && hi < lo) { p->err = L"{n,m} with m < n"; return; }
     }
     else return;
@@ -192,6 +193,8 @@ static void parse_quant(RP *p, RNode *a)
     a->min = lo; a->max = hi;
     if (p->i < p->n && p->p[p->i] == '?') { a->lazy = true; p->i++; }
     if (p->i < p->n && (p->p[p->i] == '*' || p->p[p->i] == '+' || (p->p[p->i] == '?' && !a->lazy))) p->err = L"nested quantifier";
+    else if (p->i + 1 < p->n && p->p[p->i] == '{' && (iswdigit(p->p[p->i + 1]) || p->p[p->i + 1] == ','))
+        p->err = L"nested quantifier";   // a{1,2}{3}, a+{2}: as a{2}+ (it was read as text and found nothing)
 }
 
 static RNode *parse_seq(RP *p)
