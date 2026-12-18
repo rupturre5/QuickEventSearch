@@ -116,6 +116,7 @@ int main(void)
     expect(s, L"regex:<Spool(er|xx)>", 1);
     expect(s, L"regex:<(Spool)+er>", 1);          // a pattern that starts with ( and goes on after its ): the pattern's
     expect(s, L"regex:(xx|Spool)er", 1);
+    expect(s, L"regex:(?:Spooler)", 1);            // (? : always the regex's group
     expect(s, L"regex:<(Sp\\)?ool)+er>", 1);
     expect(s, L"regex:<(Spooler) service>", 1);   // a ( ) followed by a space is still a group of the search
     expect(s, L"<spool(er)>", 0);                 // not a regex: the word as written
@@ -192,6 +193,11 @@ int main(void)
         expect(lv, L"level:4", 1);
         expect(lv, L"level:16", 1);
         expect(lv, L"!level:information", 1);
+        add(lv, L"Security", 3, ft(2026, 12, 1, 10), 0, 4624, L"Microsoft-Windows-Security-Auditing", L"Level 0.", L"", L"");
+        expect(lv, L"level:<3", 1);                 // the error only: level 0 and 16 show as Information
+        expect(lv, L"level:0", 1);
+        expect(lv, L"level:>5", 1);
+        expect(lv, L"level:information", 2);
         store_free(lv);
     }
     check(count(s, L"regex:\"(\"") < 0, "a bad regex is an error");
@@ -387,13 +393,18 @@ int main(void)
         uint32_t build = 19045, code = 0x3B, type = 4; uint64_t p[4] = { 0xC0000005, 0xFFFFF80374D3A057ULL, 0xFFFFDD015963E780ULL, 0 }; int64_t t = 134097375680000000LL;
         memcpy(h + 0x0C, &build, 4); memcpy(h + 0x38, &code, 4); memcpy(h + 0x40, p, 32); memcpy(h + 0xF98, &type, 4); memcpy(h + 0xFA8, &t, 8);
         CrashDumpInfo d;
+        uint32_t nobuild = 0; memcpy(h + 0x0C, &nobuild, 4);
+        check(!crash_dump_header(h, sizeof(h), &d), "PAGEDU64 with no Windows build is not a dump");
+        memcpy(h + 0x0C, &build, 4);
         check(crash_dump_header(h, sizeof(h), &d) && d.kernel && d.bits == 64, "kernel dump header recognized");
         check(d.code == 0x3B && d.p[1] == 0xFFFFF80374D3A057ULL && d.build == 19045 && d.dump_type == 4 && d.time == t, "kernel dump header fields");
         memcpy(h, "MDMP", 4);
         check(!crash_dump_header(h, sizeof(h), &d), "a file that only starts with MDMP is not a dump");
         uint32_t ver = 0x0000A793, streams = 12, rva = 32;
         memcpy(h + 4, &ver, 4); memcpy(h + 8, &streams, 4); memcpy(h + 12, &rva, 4);
-        check(crash_dump_header(h, sizeof(h), &d) && !d.kernel, "user dump recognized");
+        uint32_t stamp = 1797926400;   // 2026-12-16 UTC
+        memcpy(h + 20, &stamp, 4);
+        check(crash_dump_header(h, sizeof(h), &d) && !d.kernel && d.time == unix_to_filetime(stamp), "user dump recognized, with its own time");
         memcpy(h, "ABCD", 4);
         check(!crash_dump_header(h, sizeof(h), &d), "not a dump");
         check(crash_bugcheck_name(0x3B) && !wcscmp(crash_bugcheck_name(0x3B), L"SYSTEM_SERVICE_EXCEPTION"), "stop code name");

@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.8.5
+## Status: 1.8.6
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -152,7 +152,16 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   `level:information` finds the events of a provider's own level (above 5) shown as Information; `date:` with an
   hour past 23 or a minute past 59 is a bad date (it went on into the next days); a huge relative date (`date:past999999999days`) is "since 1601" (it said the range was reversed);
   the guide says which levels `level:` finds (0 and a provider's own numbers above 5 are Information).
-- **Tests:** `build-native.cmd test`: 174 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Since 1.8.6:** `level:<3` (a range of shown levels) no longer finds the events shown as Information (level 0 or
+  a provider's own level above 5; `level:0` and `level:16` still find them); with regex on, `(?:…)` is the pattern's
+  group; Esc that closes a menu no longer also clears the search. Crash reports: a cut-short program dump whose list of
+  modules is gone, or a "PAGEDU64" file with no Windows build, makes no crash; a module's version is only the event's or
+  the dump's (none when neither has it, never the file's now); a program's finding shows the stack of a crash in the
+  module it names (python.exe showed one crash's module with another's stack); Filter by this source or ID
+  chosen in CrashForensics shows the events it finds; Settings refuses a number of days that is not a whole number
+  (`1.5` was read as 1 and the index dropped its older events); a copied program dump is dated by the time it holds,
+  not by the copy.
+- **Tests:** `build-native.cmd test`: 180 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan

@@ -1373,6 +1373,7 @@ static void timeline_report(void)
     else MessageBoxW(hwnd, err, L"QuickEventSearch", MB_ICONWARNING);
 }
 
+static void set_view(int k);
 static void filter_by(bool with_id)
 {
     int e = selected_hit();
@@ -1382,6 +1383,7 @@ static void filter_by(bool with_id)
     wb_add(&b, L"source:"); quoted(&b, store_str(store, store->provider[e]));
     if (with_id) { wchar_t t[24]; swprintf(t, 24, L" id:%u", store->id[e]); wb_add(&b, t); }
     ReleaseSRWLockShared(&lock);
+    if (view_mode) set_view(0);   // chosen in CrashForensics or Error codes: show the events it finds
     set_search(b.s);
     commit_search();
     wb_free(&b);
@@ -2981,6 +2983,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (id == IDCANCEL)   // Esc
         {
+            if (GetTickCount64() - menu_closed_at < 400) return 0;   // the Esc that closed a menu: not also the search's
             if (GetWindowTextLengthW(hsearch)) { set_search(L""); SetFocus(hsearch); }
             else if (S.close_to_tray) hide_window();
             return 0;

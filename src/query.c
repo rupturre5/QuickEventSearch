@@ -73,6 +73,7 @@ typedef struct Parser {
 static bool regex_paren_word(const Parser *p, bool regex)
 {
     if (!regex || p->i >= p->n || p->s[p->i] != '(') return false;
+    bool q = p->i + 1 < p->n && p->s[p->i + 1] == '?';   // (?:disk): a group of a regex, never of the search
     int d = 0;
     for (int j = p->i; j < p->n; j++)
     {
@@ -83,7 +84,7 @@ static bool regex_paren_word(const Parser *p, bool regex)
         else if (c == ')' && --d == 0)
         {
             wchar_t nx = j + 1 < p->n ? p->s[j + 1] : 0;
-            return nx && nx != ' ' && nx != '\t' && nx != '|' && nx != '>' && nx != ')';
+            return q || (nx && nx != ' ' && nx != '\t' && nx != '|' && nx != '>' && nx != ')');
         }
     }
     return false;
@@ -593,8 +594,9 @@ static bool eval(Node *n, const Store *s, int i)
         switch (n->num)
         {
         case N_ID: v = s->id[i]; break;
-        case N_LEVEL:   // as shown (level:information finds a level 16 shown as Information), or as recorded (level:16)
-            if (s->level[i] >= n->lo && s->level[i] < n->hi) return true;
+        case N_LEVEL:   // as shown (level:information finds a level 16 shown as Information), or as recorded (level:16,
+            // level:0, level:>5): the recorded number only for a range of no shown level, so level:<3 is not Information
+            if ((n->lo >= 6 || n->hi <= 1) && s->level[i] >= n->lo && s->level[i] < n->hi) return true;
             v = SHOWN_LEVEL(s->level[i]); break;
         case N_PID: v = s->pid[i]; break;
         case N_RECORD: v = (int64_t)s->record[i]; break;

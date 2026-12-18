@@ -489,7 +489,7 @@ bool crash_dump_header(const uint8_t *h, size_t n, CrashDumpInfo *d)
         memcpy(&d->build, h + 0x0C, 4);
         memcpy(&d->dump_type, h + 0xF98, 4);
         memcpy(&d->time, h + 0xFA8, 8);
-        return true;
+        return d->build != 0;   // a real dump names the Windows build: "PAGEDU64" and zeros is not one
     }
     if (n >= 0x1000 && !memcmp(h, "PAGEDUMP", 8))
     {
@@ -497,7 +497,7 @@ bool crash_dump_header(const uint8_t *h, size_t n, CrashDumpInfo *d)
         memcpy(&d->code, h + 0x28, 4);
         for (int i = 0; i < 4; i++) { uint32_t v; memcpy(&v, h + 0x2C + 4 * i, 4); d->p[i] = v; }
         memcpy(&d->build, h + 0x0C, 4);
-        return true;
+        return d->build != 0;
     }
     // a minidump (MINIDUMP_HEADER, 32 bytes): "MDMP", the version's low word 0xA793, then its streams and where their
     // list is: a file that only starts with "MDMP" is not one
@@ -506,7 +506,8 @@ bool crash_dump_header(const uint8_t *h, size_t n, CrashDumpInfo *d)
         uint32_t ver, streams, rva;
         memcpy(&ver, h + 4, 4); memcpy(&streams, h + 8, 4); memcpy(&rva, h + 12, 4);
         if ((ver & 0xFFFF) != 0xA793 || streams == 0 || streams > 4096 || rva < 32) return false;
-        d->kernel = false; return true;
+        uint32_t stamp; memcpy(&stamp, h + 20, 4);   // when the dump was written: a copy keeps it (not the copy's file time)
+        d->kernel = false; d->time = stamp ? unix_to_filetime(stamp) : 0; return true;
     }
     return false;
 }
@@ -720,7 +721,7 @@ static void analyze_dump(const wchar_t *path, Incidents *l, wchar_t *notes, int 
         engine_close(&g);
         // a user dump the engine cannot open (cut short, damaged) holds nothing to report: no made-up crash from it
         // (a kernel dump's header alone still gives the stop code and its parameters)
-        if (!d.kernel) { xfree(l->v[idx].stack); xfree(l->v[idx].drivers); l->n--; }
+        if (!d.kernel || !d.code) { xfree(l->v[idx].stack); xfree(l->v[idx].drivers); l->n--; }   // stop code 0: no stop error
         return;
     }
     in = &l->v[idx];
@@ -774,6 +775,14 @@ static void analyze_dump(const wchar_t *path, Incidents *l, wchar_t *notes, int 
                 size_t ml = wcslen(m);
                 if (ml > 4 && !_wcsicmp(m + ml - 4, L".exe")) copy(img, MAX_PATH, m, -1);
             }
+        if (!img[0] || img[0] == '?')
+        {   // cut short: the list of modules is gone (the program shows as ?NoImage?), so no crash can be told from it
+            size_t len = wcslen(notes);
+            swprintf(notes + len, ncap - len, L"%ls: the dump is cut short (its list of modules is missing).\n", file_part(path));
+            engine_close(&g);
+            xfree(l->v[idx].stack); xfree(l->v[idx].drivers); l->n--;
+            return;
+        }
         copy(in->app, 96, file_part(img), -1); copy(in->app_path, MAX_PATH, img, -1);
         if (!in->code) swprintf(in->detail, 160, L"no error recorded: the dump was taken while the program ran");
         else
@@ -996,7 +1005,7 @@ static void describe_module(CrashFinding *x, const Incident *in)
 {
     copy(x->module, 96, in->module, -1);
     file_company(in->module, in->module_path[0] ? in->module_path : NULL, x->company, 96, x->desc, 128, x->version, 48);
-    if (in->module_version[0]) copy(x->version, 48, in->module_version, -1);   // the crash's version, not the file's now
+    copy(x->version, 48, in->module_version, -1);   // the crash's version (the event's or the dump's), never the file's now: none when unknown
 }
 
 static int severity(const CrashFinding *x) { return x->kind == CF_BSOD ? 0 : x->kind == CF_STOP ? 1 : x->kind == CF_HARDWARE ? 2 : x->kind == CF_GPU ? 3 : x->kind == CF_DISK ? 4 : x->kind == CF_DUMPFAIL ? 5 : x->kind == CF_APP ? 6 : 7; }
@@ -1075,7 +1084,13 @@ static void build_findings(Incidents *l, Findings *out, int *n_hw_fatal, int *n_
                 int m;
                 for (m = 0; m < x->nmods; m++) if (is(x->mods[m].name, in->module) && x->mods[m].code == in->code) break;
                 if (m == x->nmods && m < 8) { copy(x->mods[m].name, 96, in->module, -1); copy(x->mods[m].path, MAX_PATH, in->module_path, -1); copy(x->mods[m].version, 48, in->module_version, -1); x->mods[m].code = in->code; x->nmods++; }
-                if (m < 8) { x->mods[m].count++; if (!x->mods[m].version[0]) copy(x->mods[m].version, 48, in->module_version, -1); }
+                if (m < 8)
+                {
+                    x->mods[m].count++;
+                    if (!x->mods[m].version[0]) copy(x->mods[m].version, 48, in->module_version, -1);
+                    // the stack goes with its module: a finding never shows one crash's module with another's stack
+                    if (!x->mods[m].stack && in->stack) { x->mods[m].stack = in->stack; in->stack = NULL; }
+                }
                 if (in->detail[0] && !x->detail[0]) copy(x->detail, 160, in->detail, -1);
             }
             break;
@@ -1083,7 +1098,7 @@ static void build_findings(Incidents *l, Findings *out, int *n_hw_fatal, int *n_
         default: continue;
         }
         seen(x, in);
-        if (!x->stack && in->stack) { x->stack = in->stack; in->stack = NULL; }
+        if (x->kind != CF_APP && !x->stack && in->stack) { x->stack = in->stack; in->stack = NULL; }
         if (!x->drivers && in->drivers) { x->drivers = in->drivers; in->drivers = NULL; }
         if (x->nocc < 200)
         {
@@ -1184,12 +1199,15 @@ static void explain(CrashFinding *x, int n_bsod_groups, int hw_fatal, int hw_cor
     {
         // the most frequent module of its crashes
         int best = 0;
-        for (int k = 1; k < x->nmods; k++) if (x->mods[k].count > x->mods[best].count) best = k;
+        for (int k = 1; k < x->nmods; k++)   // a tie: the one a dump shows
+            if (x->mods[k].count > x->mods[best].count || (x->mods[k].count == x->mods[best].count && x->mods[k].stack && !x->mods[best].stack)) best = k;
+        if (x->nmods && !x->stack) { x->stack = x->mods[best].stack; x->mods[best].stack = NULL; }
+        for (int k = 0; k < x->nmods; k++) { xfree(x->mods[k].stack); x->mods[k].stack = NULL; }
         const wchar_t *mod = x->nmods ? x->mods[best].name : L"";
         uint32_t code = x->nmods ? x->mods[best].code : 0;
         x->code = code; copy(x->module, 96, mod, -1);
         if (x->nmods) file_company(mod, x->mods[best].path[0] ? x->mods[best].path : NULL, x->company, 96, x->desc, 128, x->version, 48);
-        if (x->nmods && x->mods[best].version[0]) copy(x->version, 48, x->mods[best].version, -1);   // the crash's version
+        if (x->nmods) copy(x->version, 48, x->mods[best].version, -1);   // the crash's version; none when unknown (never the file's now)
         const Exc *e = exception(code);
         swprintf(x->title, 160, L"%ls stopped working", x->app);
         if (e) swprintf(m, MC, L"Error 0x%08X, %ls: %ls.", code, e->name, e->meaning);

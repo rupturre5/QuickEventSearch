@@ -1144,8 +1144,12 @@ static void s_command(int id, int code)
     AppSettings w = *ss;
     w.theme = combo_sel(ID_THEME);
     wchar_t *days = text_of(ID_KEEPDAYS);
-    int d = _wtoi(days); xfree(days);
-    if (d < 1 || d > 3650) { SetDlgItemTextW(dlg, ID_ERR, L"Keep events: from 1 to 3650 days."); s_action = 0; return; }
+    // a whole number only: 1.5 or 12abc is refused (it was read as 1 or 12, and the index lost its older events)
+    wchar_t *end = NULL; long d = wcstol(days, &end, 10);
+    bool whole = end != days && (!*end || iswspace(*end));
+    for (const wchar_t *c = end; whole && *c; c++) whole = iswspace(*c) != 0;
+    xfree(days);
+    if (!whole || d < 1 || d > 3650) { SetDlgItemTextW(dlg, ID_ERR, L"Keep events: from 1 to 3650 days."); s_action = 0; return; }
     w.retention_days = d;
     w.close_to_tray = is_checked(ID_TRAY); w.start_hidden = is_checked(ID_HIDDEN); w.history_enabled = is_checked(ID_KEEP);
     w.hotkey_enabled = is_checked(ID_HOTKEY_ON);

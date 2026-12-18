@@ -234,7 +234,7 @@ void err_doc_url(int i, wchar_t *url, int cap);     // Microsoft's documentation
 int err_codes_in(const wchar_t *text, wchar_t *query, int cap);   // the error codes written in a text, as a query
 
 enum { CF_BSOD, CF_STOP, CF_GPU, CF_HARDWARE, CF_DISK, CF_DUMPFAIL, CF_APP, CF_HANG };
-typedef struct { wchar_t name[96], path[MAX_PATH], version[48]; uint32_t code; int count; } CrashModule;   // version: the crash's, not the file's now
+typedef struct { wchar_t name[96], path[MAX_PATH], version[48]; uint32_t code; int count; wchar_t *stack; } CrashModule;   // stack: from a dump of a crash in it (heap; given to the finding)   // version: the crash's, not the file's now
 typedef struct {
     int kind, count, confidence;            // confidence: 0 low, 1 medium, 2 high
     int64_t first, last;                    // FILETIME, UTC
