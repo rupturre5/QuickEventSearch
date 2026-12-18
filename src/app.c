@@ -3164,8 +3164,13 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show)
     inst = hi;
     if (cmd && wcsstr(cmd, L"--self-test")) return self_test();
     // one instance per data folder: a second start shows the running one (QUICKEVENTSEARCH_HOME: another folder, another instance)
+    // the folder as one name: full, long and without a final \ (home\ and home, a relative or 8.3 name: one folder)
+    wchar_t dn[MAX_PATH * 2], ln[MAX_PATH * 2];
+    if (!GetFullPathNameW(data_dir(), MAX_PATH * 2, dn, NULL)) wcscpy_s(dn, MAX_PATH * 2, data_dir());
+    if (GetLongPathNameW(dn, ln, MAX_PATH * 2) && wcslen(ln) < MAX_PATH * 2) wcscpy_s(dn, MAX_PATH * 2, ln);
+    for (size_t k = wcslen(dn); k > 3 && (dn[k - 1] == '\\' || dn[k - 1] == '/'); ) dn[--k] = 0;
     uint32_t hsh = 2166136261u;
-    for (const wchar_t *c = data_dir(); *c; c++) hsh = (hsh ^ (uint32_t)towlower(*c)) * 16777619u;
+    for (const wchar_t *c = dn; *c; c++) hsh = (hsh ^ (uint32_t)towlower(*c == '/' ? '\\' : *c)) * 16777619u;
     instance_tag = (uintptr_t)hsh | 1;   // never 0 (a window without the mark reads 0)
     wcscpy_s(instance_name, 80, L"Local\\QuickEventSearch.Instance");
     if (GetEnvironmentVariableW(L"QUICKEVENTSEARCH_HOME", NULL, 0)) swprintf(instance_name, 80, L"Local\\QuickEventSearch.Instance.%08x", hsh);

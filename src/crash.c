@@ -823,8 +823,11 @@ static void dumps_in(const wchar_t *folder, const wchar_t *pattern, bool recurse
         {
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
             wchar_t f[MAX_PATH]; swprintf(f, MAX_PATH, L"%ls\\%ls", folder, fd.cFileName);
-            (*found)++;
+            int before = l->n; size_t said = wcslen(notes);
             analyze_dump(f, l, notes, ncap, symbols);
+            if (l->n > before) (*found)++;   // a dump it could read: a text file named .dmp is none (as for one file)
+            else if (wcslen(notes) == said && said + 80 < (size_t)ncap)
+                swprintf(notes + said, ncap - said, L"%ls is not a crash dump this program can read.\n", fd.cFileName);
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
@@ -1395,7 +1398,7 @@ CrashReport *crash_analyze(Store *s, SRWLOCK *lock, const wchar_t *path, int fla
         dumps_in(path, L"*.dmp", true, &l, &r->dumps_found, notes, 2000, &denied, r->symbols);
         dumps_in(path, L"*.mdmp", true, &l, &r->dumps_found, notes, 2000, &denied, r->symbols);
         // the folder is not named: a profile folder's name is an account's (no names in a crash report)
-        if (!r->dumps_found) swprintf(notes + wcslen(notes), 2000 - wcslen(notes), L"No dump (.dmp, .mdmp) was found in the folder chosen.\n");
+        if (!r->dumps_found) swprintf(notes + wcslen(notes), 2000 - wcslen(notes), L"No crash dump (.dmp, .mdmp) this program can read was found in the folder chosen.\n");
         if (denied) swprintf(notes + wcslen(notes), 2000 - wcslen(notes), L"Some folders need administrator rights to be read.\n");
         swprintf(r->scope, 200, L"The dumps in the folder chosen.");
     }

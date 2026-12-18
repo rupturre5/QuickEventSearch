@@ -164,7 +164,8 @@ int wmain(int argc, wchar_t **argv)
             if (ch != WEOF && ch != '\n') { if (l + 1 >= cap) { cap *= 2; line = xrealloc(line, cap * sizeof(wchar_t)); } line[l++] = (wchar_t)ch; continue; }
             while (l && (line[l - 1] == '\r' || line[l - 1] == 0xFEFF)) l--;
             line[l] = 0;
-            if (l && line[0] != '#' && run_search(s, line, 0, true) < 0) bad++;
+            const wchar_t *t = line; while (*t == ' ' || *t == '\t') t++;
+            if (*t && *t != '#' && run_search(s, line, 0, true) < 0) bad++;   // blank (spaces too) and # lines are skipped
             l = 0;
             if (ch == WEOF) break;
         }

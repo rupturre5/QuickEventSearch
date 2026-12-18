@@ -326,12 +326,15 @@ static bool match_rep(M *m, const RNode *a, int count, int i, const Cont *after,
     if (a->type == R_GROUP)
     {
         Cont again = { NULL, 0, after, a, count + 1, i };   // after one more pass, come back here
+        // a pass may start where an empty one ended while passes are still missing ((?:\b|e){2}rror: \b, then e);
+        // beyond the minimum it may not (an empty pass would repeat for ever)
+        bool may = i != last || count < a->min;
         if (a->lazy)
         {
             if (enough && match_cont(m, after, i)) return true;
-            return more && i != last && match_group(m, a, i, &again);
+            return more && may && match_group(m, a, i, &again);
         }
-        if (more && i != last && match_group(m, a, i, &again)) return true;
+        if (more && may && match_group(m, a, i, &again)) return true;
         return enough && match_cont(m, after, i);
     }
     if (a->lazy)

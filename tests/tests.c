@@ -192,6 +192,9 @@ int main(void)
     check(count(s, L"regex:\"(?:x?){2}Spooler\"") == count(s, L"regex:Spooler") && count(s, L"regex:\"(?:x{0}){3}Spooler\"") == count(s, L"regex:Spooler")
           && count(s, L"regex:\"(?:x|){2}Spooler\"") == count(s, L"regex:Spooler") && count(s, L"regex:Spooler") > 0,
           "a counted repeat of a group that can match nothing needs nothing");
+    check(count(s, L"regex:<(?:\\b|S){2}pooler>") == count(s, L"regex:<(?:\\b|S)(?:\\b|S)pooler>") && count(s, L"regex:<(?:\\b|S){2}pooler>") > 0
+          && count(s, L"regex:<(?:\\b|S){3}pooler>") == count(s, L"regex:<(?:\\b|S)(?:\\b|S)(?:\\b|S)pooler>"),
+          "after an empty pass a missing pass may still consume ((?:\\b|e){2}rror)");
     check(count(s, L"date:past999999999days") == 7 && count(s, L"date:next999999999years") == 0, "a huge relative date is since 1601 (or until the end), not reversed");
     expect(s, L"source:\"Service Control Manager\";eventlog", 2);   // a list with a quoted value: each value
     expect(s, L"source:eventlog;\"Service Control Manager\"", 2);

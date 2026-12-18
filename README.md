@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.9.0
+## Status: 1.9.1
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -187,7 +187,12 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   A hotkey taken by another program is said in the status bar for a few seconds (the search that followed hid it at
   once); Organize bookmarks shows a bookmark's filter that was renamed or deleted as "no longer a filter" and keeps it
   (it was changed to the first filter); Previous and Next in Event Properties are greyed at the ends of the results.
-- **Tests:** `build-native.cmd test`: 186 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Since 1.9.1:** with regex on, a pass that is still missing may consume after an empty one (`(?:\b|e){2}rror`
+  found only "eerror"); a second start with the data folder written another way (`home\`, a relative or short name)
+  finds the copy running on it (two copies shared one index); `qes crash` with a folder counts only the dumps it can
+  read and names the others (a text file named .dmp counted as a dump); `qes batch` skips lines of spaces and indented
+  `#` lines too.
+- **Tests:** `build-native.cmd test`: 187 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan
