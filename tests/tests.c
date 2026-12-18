@@ -189,6 +189,9 @@ int main(void)
           && count(s, L"regex:<a+{2}>") < 0, "a repeat count above 100000, or a repeat of a repeat, is an error (not text that finds nothing)");
     check(count(s, L"count:18446744073709551616") < 0 && count(s, L"id:9223372036854775807") < 0 && count(s, L"date:pastdays") < 0,
           "count: of 2^64, id: of 2^63-1 and pastdays (no number) are bad");
+    check(count(s, L"regex:\"(?:x?){2}Spooler\"") == count(s, L"regex:Spooler") && count(s, L"regex:\"(?:x{0}){3}Spooler\"") == count(s, L"regex:Spooler")
+          && count(s, L"regex:\"(?:x|){2}Spooler\"") == count(s, L"regex:Spooler") && count(s, L"regex:Spooler") > 0,
+          "a counted repeat of a group that can match nothing needs nothing");
     check(count(s, L"date:past999999999days") == 7 && count(s, L"date:next999999999years") == 0, "a huge relative date is since 1601 (or until the end), not reversed");
     expect(s, L"source:\"Service Control Manager\";eventlog", 2);   // a list with a quoted value: each value
     expect(s, L"source:eventlog;\"Service Control Manager\"", 2);

@@ -77,14 +77,26 @@ static int run_search(Store *s, const wchar_t *text, int show, bool quiet)
     int *hits = query_run(q, s, NULL, 0, INT64_MAX, &n);
     double ms = ms_since(t0);
     if (!quiet) for (int i = 0; i < n && i < show; i++) print_event(s, hits[i]);
-    wprintf(quiet ? L"%8d  %8.2f ms  %.200ls\n" : L"%d matches in %.2f ms\n", n, ms, text);
     bool partial = query_incomplete(q);
+    wprintf(quiet ? L"%8d  %8.2f ms  %.200ls%ls\n" : L"%d matches in %.2f ms%.0ls%ls\n", n, ms, text, partial ? L"  (incomplete: stopped early)" : L"");
     if (partial) fwprintf(stderr, L"The regular expression is too costly to try on every event: the search stopped early and its results are incomplete (%ls).\n", text);
     xfree(hits); query_free(q);
     return partial ? -1 : n;
 }
 
 // A whole number from lo to hi (the n, days, threads and record numbers): anything else is a usage error, not 0.
+// Text to the console, whose text mode makes each \n a \r\n: a \r of the text itself is left out (it doubled)
+static void put_text(FILE *f, const wchar_t *s)
+{
+    for (const wchar_t *c = s; *c; )
+    {
+        const wchar_t *e = wcschr(c, L'\r');
+        if (!e) { fwprintf(f, L"%ls", c); break; }
+        if (e > c) fwprintf(f, L"%.*ls", (int)(e - c), c);
+        c = e + 1;
+    }
+}
+
 static bool number_arg(const wchar_t *a, long long lo, long long hi, long long *v)
 {
     wchar_t *end; errno = 0;
@@ -178,7 +190,7 @@ int wmain(int argc, wchar_t **argv)
                 swprintf(t, 400, L"0x%08X  %-10.10ls %hs: %.120ls\r\n", e->code, e->kind == ERR_WIN32 ? L"Win32" : e->kind == ERR_HRESULT ? L"HRESULT" : e->kind == ERR_NTSTATUS ? L"NTSTATUS" : L"Bug check", e->name, err_desc(hits[k]));
                 wb_add(&b, t);
             }
-            fwprintf(stdout, L"%ls", b.s ? b.s : L"");
+            put_text(stdout, b.s ? b.s : L"");
             wb_free(&b);
         }
         if (n > 50) fwprintf(stdout, L"… and %d more\n", n - 50);
@@ -190,7 +202,10 @@ int wmain(int argc, wchar_t **argv)
     {
         // qes crash <file.qes> [file.dmp | folder] [--symbols]: the crash analysis, as text
         int flags = 0; const wchar_t *path = NULL;
-        for (int i = 3; i < argc; i++) if (!wcscmp(argv[i], L"--symbols")) flags |= CRASH_SYMBOLS; else path = argv[i];
+        for (int i = 3; i < argc; i++)
+            if (!wcscmp(argv[i], L"--symbols")) flags |= CRASH_SYMBOLS;
+            else if (path) return usage();   // two dumps or folders: one at a time (it took the last)
+            else path = argv[i];
         if (path && GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
         {
             fwprintf(stderr, L"Could not open %ls (error %lu).\n", path, GetLastError());
@@ -299,7 +314,7 @@ int wmain(int argc, wchar_t **argv)
         // an event the log no longer has (or never had) is an error, for scripts
         bool missing = xml ? !s[0] : !wcscmp(s, L"The event is no longer in the log.");
         if (missing) { if (log_exists(argv[2])) fwprintf(stderr, L"The event is no longer in the log.\n"); }   // else log_exists said which log is missing
-        else wprintf(L"%ls\n", s);
+        else { put_text(stdout, s); wprintf(L"\n"); }
         xfree(s);
         return missing ? 1 : 0;
     }
@@ -311,7 +326,11 @@ int wmain(int argc, wchar_t **argv)
     if (!wcscmp(cmd, L"export") && argc >= 4)
     {
         wchar_t err[400];
-        DeleteFileW(argv[3]);
+        if (GetFileAttributesW(argv[3]) != INVALID_FILE_ATTRIBUTES)
+        {   // it replaced any file of that name, unasked
+            fwprintf(stderr, L"%ls already exists: delete it first, or give another name.\n", argv[3]);
+            return 1;
+        }
         if (!evt_export_log(argv[2], NULL, argv[3], err, 400)) { fwprintf(stderr, L"%ls\n", err); return 1; }
         wprintf(L"saved %ls\n", argv[3]);
         return 0;
@@ -328,6 +347,11 @@ int wmain(int argc, wchar_t **argv)
         wchar_t name[300]; swprintf(name, 300, L"Saved: %ls", base ? base + 1 : argv[3]);
         int64_t n = collect_file(&c, argv[3], name, err, 400);
         if (n < 0) { fwprintf(stderr, L"%ls\n", err); store_free(s); return 1; }
+        if (n == 0)
+        {   // an empty or damaged log: the index is left as it was (it got an empty log)
+            fwprintf(stderr, L"No event could be read from %ls (an empty or damaged log); the index is unchanged.\n", argv[3]);
+            store_free(s); return 1;
+        }
         int r = store_save(s, argv[2], err, 400);
         wprintf(L"%lld events read as \"%ls\"; the index holds %d events\n", (long long)n, name, store_live(s));
         store_free(s);

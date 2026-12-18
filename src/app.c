@@ -641,6 +641,7 @@ static bool get_event(int k, wchar_t **title, wchar_t **text, wchar_t **xml)
     select_row(k);
     wchar_t t[120]; swprintf(t, 120, L"Event Properties  (%d of %d)", k + 1, nhits);
     *title = wdup(t);
+    dlg_event_nav(k > 0, k + 1 < nhits);
     *text = event_text(hits[k]);
     *xml = event_xml(hits[k]);
     return true;
@@ -654,6 +655,7 @@ static void prop_retitle(void)
     wchar_t t[120];
     if (now >= 0) swprintf(t, 120, L"Event Properties  (%d of %d)", now + 1, nhits);
     else swprintf(t, 120, L"Event Properties  (not in the %d results now)", nhits);
+    dlg_event_nav(now > 0, now >= 0 && now + 1 < nhits);
     if (!dlg_event_retitle(t)) prop_event = -1;   // closed: stop following
 }
 
@@ -1166,7 +1168,7 @@ static void update_menu(HMENU m)
     EnableMenuItem(m, CMD_PROPERTIES, e); EnableMenuItem(m, CMD_COPY, e); EnableMenuItem(m, CMD_COPY_XML, e);
     EnableMenuItem(m, CMD_FILTER_SOURCE, e); EnableMenuItem(m, CMD_FILTER_ID, e); EnableMenuItem(m, CMD_AROUND, e);
     UINT ev = MF_BYCOMMAND | (view_mode == 0 ? MF_ENABLED : MF_GRAYED);   // the events found: the Events list's
-    EnableMenuItem(m, CMD_EXPORT_CSV, ev); EnableMenuItem(m, CMD_EXPORT_XML, ev);
+    EnableMenuItem(m, CMD_EXPORT_CSV, ev); EnableMenuItem(m, CMD_EXPORT_XML, ev); EnableMenuItem(m, CMD_REPORT, ev);   // the timeline's report too
     bool saved = false;
     const wchar_t *log = item_log(menu_item ? menu_item : TreeView_GetSelection(htree), &saved);
     UINT l = MF_BYCOMMAND | (log ? MF_ENABLED : MF_GRAYED), lc = MF_BYCOMMAND | (log && !saved ? MF_ENABLED : MF_GRAYED);
@@ -1226,7 +1228,9 @@ static void register_hotkey(void)
 {
     UnregisterHotKey(hwnd, HOTKEY_ID);
     if (S.hotkey_enabled && S.hotkey_vk && !RegisterHotKey(hwnd, HOTKEY_ID, S.hotkey_mods | MOD_NOREPEAT, S.hotkey_vk))
-        status(L"The hotkey %ls is used by another program.", S.hotkey);
+    {   // kept a few seconds: the search that follows (Settings OK, the start) rewrote the status bar at once
+        wchar_t t[200]; swprintf(t, 200, L"The hotkey %ls is used by another program.", S.hotkey); tell(t);
+    }
 }
 
 static void restart_as_admin(void)
@@ -1266,6 +1270,32 @@ static bool file_dialog(bool save, const wchar_t *filter, const wchar_t *ext, co
     o.hwndOwner = hwnd; o.lpstrFilter = filter; o.lpstrFile = out; o.nMaxFile = MAX_PATH; o.lpstrDefExt = ext;
     o.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
     return save ? GetSaveFileNameW(&o) != FALSE : GetOpenFileNameW(&o) != FALSE;
+}
+
+// A save dialog of several file types: a name typed without an extension gets the type chosen (exts[k] for the
+// k-th type), not always the first type's (CSV report wrote a PDF)
+static bool save_dialog_typed(const wchar_t *filter, const wchar_t *const *exts, int nexts, const wchar_t *suggest, wchar_t *out, int *type)
+{
+    wcsncpy_s(out, MAX_PATH, suggest ? suggest : L"", _TRUNCATE);
+    for (wchar_t *c = out; *c; c++) if (wcschr(L"\\/:*?\"<>|", *c)) *c = '-';
+    OPENFILENAMEW o = { sizeof(o) };
+    o.hwndOwner = hwnd; o.lpstrFilter = filter; o.lpstrFile = out; o.nMaxFile = MAX_PATH; o.lpstrDefExt = NULL;
+    o.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT;
+    if (!GetSaveFileNameW(&o)) return false;
+    int k = o.nFilterIndex >= 1 && (int)o.nFilterIndex <= nexts ? (int)o.nFilterIndex - 1 : 0;
+    const wchar_t *dot = wcsrchr(out, '.'), *slash = wcsrchr(out, '\\');
+    for (int j = 0; dot && (!slash || dot > slash) && j < nexts; j++)
+        if (!_wcsicmp(dot + 1, exts[j])) { *type = j; return true; }   // its own extension says which
+    if (wcslen(out) + wcslen(exts[k]) + 2 > MAX_PATH) return false;
+    wcscat_s(out, MAX_PATH, L"."); wcscat_s(out, MAX_PATH, exts[k]);
+    *type = k;
+    // the dialog asked about the name without its extension: ask about this one
+    if (GetFileAttributesW(out) != INVALID_FILE_ATTRIBUTES)
+    {
+        wchar_t q[MAX_PATH + 80]; swprintf(q, MAX_PATH + 80, L"%ls already exists.\nDo you want to replace it?", out);
+        if (MessageBoxW(hwnd, q, L"Confirm Save As", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return false;
+    }
+    return true;
 }
 
 static void quoted(WBuf *b, const wchar_t *s)
@@ -1358,9 +1388,10 @@ static void timeline_report(void)
 {
     if (!nhits) { tell(range_hi ? L"No events in the time range: nothing to report on." : L"No events to report on."); return; }
     wchar_t path[MAX_PATH];
-    if (!file_dialog(true, L"PDF report (*.pdf)\0*.pdf\0CSV report (*.csv)\0*.csv\0", L"pdf", L"timeline-report.pdf", path)) return;
-    const wchar_t *dot = wcsrchr(path, '.');
-    bool pdf = !(dot && !_wcsicmp(dot, L".csv"));
+    static const wchar_t *const exts[] = { L"pdf", L"csv" };
+    int type = 0;
+    if (!save_dialog_typed(L"PDF report (*.pdf)\0*.pdf\0CSV report (*.csv)\0*.csv\0", exts, 2, L"timeline-report", path, &type)) return;
+    bool pdf = type == 0;
     HCURSOR old = SetCursor(LoadCursorW(NULL, IDC_WAIT));
     wchar_t *text = search_text(), range[80] = L"(none)", err[400];
     if (range_hi) { wchar_t a[32], b[32]; evt_format_time(range_lo, a, 32); evt_format_time(range_hi, b, 32); swprintf(range, 80, L"%ls to %ls", a, b); }
@@ -1907,7 +1938,7 @@ static void command(int id)
     // selection is hidden and unrelated to what is shown, so they do nothing there (Filter by this source filtered
     // by a hidden event)
     if (view_mode && (id == CMD_PROPERTIES || id == CMD_COPY || id == CMD_COPY_XML || id == CMD_FILTER_SOURCE || id == CMD_FILTER_ID ||
-                      id == CMD_AROUND || id == CMD_EXPORT_CSV || id == CMD_EXPORT_XML))
+                      id == CMD_AROUND || id == CMD_EXPORT_CSV || id == CMD_EXPORT_XML || id == CMD_REPORT))
     {
         status(L"That acts on an event of the Events list: open Events (Ctrl+Shift+E) and choose one.");
         return;

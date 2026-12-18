@@ -181,10 +181,10 @@ the <b>findings</b>, and the <b>detail</b> of the finding chosen: what it means,
 the stack, the drivers, each occurrence, and the errors and warnings of the index within 10 minutes of the crash.</p>
 <p>Its buttons: <b>Analyze this computer</b> reads the events of the index, Windows Error Reporting's reports and the
 dumps in C:\Windows\Minidump, C:\Windows\MEMORY.DMP, C:\Windows\LiveKernelReports and your CrashDumps folder (the
-Windows folders need administrator rights). <b>Dump file</b> reads one .dmp; <b>Folder of dumps</b> reads all the dumps
+Windows folders need administrator rights). <b>Dump file…</b> reads one .dmp; <b>Folder of dumps…</b> reads all the dumps
 of a folder and its subfolders (dumps copied from another computer, for example). Dumps are read with Windows' own
 debugger engine; they never leave the computer.</p>
-<p><b>Function names</b> is off by default: the stacks show modules and offsets (module+0x1234), enough to name the
+<p><b>Function names</b> is off by default (in a narrow window the buttons are shorter: Dump…, Folder…, Names: off): the stacks show modules and offsets (module+0x1234), enough to name the
 module at fault. Turned on, the stacks show function names, taken from Microsoft's public symbol server: the names and
 ids of the modules in the dumps are sent to Microsoft (nothing else) and the symbols are kept in the data folder. It
 needs Debugging Tools for Windows (a free part of the Windows SDK).</p>
@@ -265,10 +265,10 @@ the days kept are dropped; F5 updates at once; Rebuild the index reads everythin
 <tr><td><code>date:</code></td><td><code>today</code>, <code>yesterday</code>, <code>thisweek</code>, <code>lastmonth</code>,
 <code>past3days</code>, <code>last2hours</code>, <code>2026-12-16</code>, <code>2026-12-16T14</code>,
 <code>2026-12-01..2026-12-16</code>, <code>&gt;2026-12-16T14:00</code>, month and day names</td></tr>
-<tr><td><code>case:</code> <code>ww:</code> <code>diacritics:</code> <code>regex:</code></td><td>Modifiers for one term or a group; <code>nocase:</code> and <code>noww:</code> turn the first two off. Whole word holds for words and phrases; a wildcard or a regular expression also matches inside words (in a regular expression, <code>\b</code> marks a word's edge)</td></tr>
+<tr><td><code>case:</code> <code>ww:</code> <code>diacritics:</code> <code>regex:</code></td><td>Modifiers for one term or a group (a <code>!</code> or <code>NOT</code> right after one is text: write <code>!case:x</code> or <code>case:(!x)</code>); <code>nocase:</code> and <code>noww:</code> turn the first two off. Whole word holds for words and phrases; a wildcard or a regular expression also matches inside words (in a regular expression, <code>\b</code> marks a word's edge)</td></tr>
 <tr><td><code>count:50</code></td><td>At most 50 results (the newest); <code>count:</code> needs a whole number from 1</td></tr>
 </table>
-<p><b>While typing.</b> An <code>OR</code>, <code>|</code>, <code>AND</code>, <code>NOT</code> or <code>!</code> with nothing after it yet (<code>error OR</code>, <code>(disk !)</code>) is left out until the next word, so the results do not jump to every event or to none. A search has at most 4096 words.</p>
+<p><b>While typing.</b> An <code>OR</code>, <code>|</code>, <code>AND</code>, <code>NOT</code> or <code>!</code> with nothing after it yet (<code>error OR</code>, <code>(disk !)</code>) is left out until the next word, so the results do not jump to every event or to none. A search has at most 4096 words, and groups and NOTs nested at most 200 deep (a regular expression's groups, 50).</p>
 <p><b>Fast searches.</b> A field (<code>id:</code>, <code>level:</code>, <code>source:</code>, <code>log:</code>,
 <code>date:</code>) is instant on any index. Words, phrases and wildcards are looked for in the text of the events on
 every core of the processor, each text once per search; a wildcard first looks for its longest part without
@@ -287,8 +287,8 @@ incomplete. Narrowing with a field or the log tree first makes any search quicke
 <tr><td><code>qes batch &lt;file.qes&gt; &lt;searches.txt&gt;</code></td><td>Times a list of searches</td></tr>
 <tr><td><code>qes stats &lt;file.qes&gt;</code></td><td>What the index holds</td></tr>
 <tr><td><code>qes props &lt;log&gt;</code></td><td>A log's properties</td></tr>
-<tr><td><code>qes export &lt;log&gt; &lt;file.evtx&gt;</code></td><td>Saves a log</td></tr>
-<tr><td><code>qes open &lt;file.qes&gt; &lt;file.evtx&gt;</code></td><td>Reads a saved log into an index</td></tr>
+<tr><td><code>qes export &lt;log&gt; &lt;file.evtx&gt;</code></td><td>Saves a log (a file of that name already there is an error: it is not replaced)</td></tr>
+<tr><td><code>qes open &lt;file.qes&gt; &lt;file.evtx&gt;</code></td><td>Reads a saved log into an index (one with no event that can be read is an error, and the index is left as it was)</td></tr>
 <tr><td><code>qes err &lt;code or words&gt;</code></td><td>The error code glossary (5, 0x80070005, access denied)</td></tr>
 <tr><td><code>qes crash &lt;file.qes&gt; [file.dmp | folder] [--symbols]</code></td><td>The crash analysis as text (of an index, of one dump or of a folder of dumps)</td></tr>
 <tr><td><code>qes channels [--all]</code> · <code>latest</code> · <code>message</code> · <code>xml</code></td><td>The logs and their events, read directly (exit code 1 when the log does not exist or no longer has the event)</td></tr>

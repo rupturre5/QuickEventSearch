@@ -1,6 +1,10 @@
 #include <windows.h>
 #include "version.h"
 
+// the window's manifest: Windows' own files are the same ones for both (Common Controls 6, its description), and the
+// same Windows version
+1 RT_MANIFEST "app.manifest"
+
 // qes.exe, the command line: its version (Explorer's Details, Get-Item's VersionInfo)
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION QES_VERSION

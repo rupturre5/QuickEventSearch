@@ -320,6 +320,9 @@ static bool match_rep(M *m, const RNode *a, int count, int i, const Cont *after,
     if (++m->steps > m->cap) return false;   // a pathological pattern: give up rather than hang
     bool more = a->max < 0 || count < a->max;
     bool enough = count >= a->min;
+    // a pass that matched nothing can be made again as often as it takes: (?:a?){3}b needs no a (the passes still
+    // missing were refused, as the guard against looping on an empty pass stops them)
+    if (a->type == R_GROUP && count > 0 && i == last) enough = true;
     if (a->type == R_GROUP)
     {
         Cont again = { NULL, 0, after, a, count + 1, i };   // after one more pass, come back here

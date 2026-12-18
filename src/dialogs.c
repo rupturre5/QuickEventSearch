@@ -615,6 +615,10 @@ static void ob_fill(void)
     xfree(names);
 }
 
+// A bookmark's filter that is no longer in the list (renamed or deleted): shown as such and kept, not changed to the
+// first filter unasked
+static wchar_t *ob_gone;
+
 static void ob_load(void)
 {
     int i = list_sel();
@@ -623,8 +627,18 @@ static void ob_load(void)
     Bookmark *b = &wb_[i];
     SetDlgItemTextW(dlg, ID_NAME, b->name);
     set_check(ID_C_SEARCH, b->search != NULL); SetDlgItemTextW(dlg, ID_SEARCH, b->search ? b->search : L"");
-    int f = 0;
+    int f = -1;
     for (int k = 0; b->filter && k < bs->nfilters; k++) if (!wcscmp(bs->filters[k].name, b->filter)) { f = k; break; }
+    HWND fc = item(ID_FILTER);
+    while ((int)SendMessageW(fc, CB_GETCOUNT, 0, 0) > bs->nfilters) SendMessageW(fc, CB_DELETESTRING, (WPARAM)bs->nfilters, 0);
+    xfree(ob_gone); ob_gone = NULL;
+    if (f < 0 && b->filter && b->filter[0])
+    {
+        wchar_t t[300]; swprintf(t, 300, L"%.200ls (no longer a filter)", b->filter);
+        SendMessageW(fc, CB_ADDSTRING, 0, (LPARAM)t);
+        ob_gone = wdup(b->filter); f = bs->nfilters;
+    }
+    if (f < 0) f = 0;
     set_check(ID_C_FILTER, b->filter && b->filter[0]); SendDlgItemMessageW(dlg, ID_FILTER, CB_SETCURSEL, (WPARAM)f, 0);
     set_check(ID_C_SORT, b->sort >= 0); SendDlgItemMessageW(dlg, ID_SORT, CB_SETCURSEL, (WPARAM)(b->sort >= 0 ? b->sort : COL_TIME), 0);
     set_check(ID_DESC, b->desc);
@@ -640,7 +654,7 @@ static void ob_store(void)
     b->name = text_of(ID_NAME);
     b->search = is_checked(ID_C_SEARCH) ? text_of(ID_SEARCH) : NULL;
     int f = combo_sel(ID_FILTER), k = combo_sel(ID_SORT);
-    b->filter = is_checked(ID_C_FILTER) && f >= 0 && f < bs->nfilters ? wdup(bs->filters[f].name) : NULL;
+    b->filter = !is_checked(ID_C_FILTER) || f < 0 ? NULL : f < bs->nfilters ? wdup(bs->filters[f].name) : ob_gone ? wdup(ob_gone) : NULL;
     b->sort = is_checked(ID_C_SORT) && k >= 0 ? k : -1;
     b->desc = is_checked(ID_DESC);
     list_rename(i, b->name);
@@ -1300,6 +1314,14 @@ static LRESULT CALLBACK dark_tabs(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_P
 
 static bool e_open;
 
+void dlg_event_nav(bool prev, bool next)
+{
+    if (!e_open || !dlg) return;
+    HWND f = GetFocus();
+    EnableWindow(item(ID_PREV), prev); EnableWindow(item(ID_NEXT), next);
+    if (f && !IsWindowEnabled(f)) SetFocus(item(ID_TEXT));   // the button pressed to the end: the focus is not lost
+}
+
 bool dlg_event_retitle(const wchar_t *title)
 {
     if (!e_open || !dlg) return false;
@@ -1322,8 +1344,9 @@ void dlg_event(HWND owner, const Theme *t, int k, EventGetter get)
     button(L"Copy", 286, 500, 90, ID_COPY);
     button(L"Close", 620, 500, 90, IDCANCEL);
     on_command = e_command; on_notify = e_notify;
-    if (!e_load(k)) { DestroyWindow(dlg); dlg = NULL; DeleteObject(bold_font); DeleteObject(mono_font); return; }
-    step_keys = true; e_open = true;
+    e_open = true;   // so that the first event greys Previous or Next too
+    if (!e_load(k)) { e_open = false; DestroyWindow(dlg); dlg = NULL; DeleteObject(bold_font); DeleteObject(mono_font); return; }
+    step_keys = true;
     run_modal(owner, text);
     e_open = false;
     xfree(e_text); xfree(e_xml); e_text = e_xml = NULL;

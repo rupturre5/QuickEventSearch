@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.8.8
+## Status: 1.9.0
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -170,11 +170,24 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   update drops the events a log overwrote.
 - **Since 1.8.8:** Save the events found as CSV/XML is greyed in CrashForensics and Error codes too; with regex on, a
   repeat count above 100000 (`a{1,1000000}`) or a repeat of a repeat (`a{1,2}{3}`, `a+{2}`) is an error (it was read as
-  text and found nothing); a number of 2^63 or more is bad in every field, `count:` too (`id:9223372036854775807` said
+  text and found nothing); a number of 2^63-1 or more is bad in `id:`, `pid:`, `record:`, `level:` and `date:`, and 2^63 or more in `count:` (`id:9223372036854775807` said
   the range is reversed); `date:pastdays` with no number is a bad date; `qes latest <log> <n>` with n of 2^63 or more
   is a usage error, as `message` and `xml`; renaming or moving the chosen filter in Organize filters keeps it chosen
   (it switched to Everything).
-- **Tests:** `build-native.cmd test`: 185 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Since 1.9.0:** `qes err` and `qes message` no longer end their lines with a doubled carriage return; `qes export`
+  refuses a file that already exists (it replaced any file of that name); `qes open` with a log it can read no event
+  from is an error and leaves the index as it was; a search stopped early says so on its own result line too;
+  `qes crash` with a file that is not a dump finds no dump; `id:>9223372036854775806` is a bad number (it said the
+  range is reversed); with regex on, a counted repeat of a group that can match nothing (`(?:a?){2}b`) found too little
+  (each pass had to match something); the guide gives the nesting limits and says that a `!` right after a modifier
+  is text. The timeline report's Save dialog writes a CSV when CSV report is chosen (it wrote a PDF unless .csv was
+  typed); Timeline report is greyed in CrashForensics and Error codes; qes.exe has the window's manifest, so a module is
+  described the same way by both, and a description of a file on disk of another version than the one that crashed is
+  not shown; `qes crash` with two dumps or folders is a usage error; the guide gives the short button names.
+  A hotkey taken by another program is said in the status bar for a few seconds (the search that followed hid it at
+  once); Organize bookmarks shows a bookmark's filter that was renamed or deleted as "no longer a filter" and keeps it
+  (it was changed to the first filter); Previous and Next in Event Properties are greyed at the ends of the results.
+- **Tests:** `build-native.cmd test`: 186 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan

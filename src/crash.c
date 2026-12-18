@@ -843,6 +843,16 @@ static void dumps_in(const wchar_t *folder, const wchar_t *pattern, bool recurse
 
 // ------------------------------------------------------------------ who made a file
 
+// The file found on disk is the one that crashed when its major.minor version is the crash's (or the crash's is
+// unknown). comctl32 5.82 in System32 is not the 6.10 that crashed, and a program with a manifest is handed 6.10
+// when it reads System32's: the window and qes crash described one module two ways.
+static void keep_desc_if_same(wchar_t *desc, const wchar_t *file_ver, const wchar_t *crash_ver)
+{
+    if (!crash_ver[0] || !file_ver[0]) return;
+    unsigned a1 = 0, a2 = 0, b1 = 0, b2 = 0;
+    if (swscanf_s(file_ver, L"%u.%u", &a1, &a2) == 2 && swscanf_s(crash_ver, L"%u.%u", &b1, &b2) == 2 && (a1 != b1 || a2 != b2)) desc[0] = 0;
+}
+
 static void file_company(const wchar_t *name, const wchar_t *path, wchar_t *company, int ccap, wchar_t *desc, int dcap, wchar_t *ver, int vcap)
 {
     company[0] = desc[0] = ver[0] = 0;
@@ -1025,6 +1035,7 @@ static void describe_module(CrashFinding *x, const Incident *in)
 {
     copy(x->module, 96, in->module, -1);
     file_company(in->module, in->module_path[0] ? in->module_path : NULL, x->company, 96, x->desc, 128, x->version, 48);
+    keep_desc_if_same(x->desc, x->version, in->module_version);
     copy(x->version, 48, in->module_version, -1);   // the crash's version (the event's or the dump's), never the file's now: none when unknown
 }
 
@@ -1227,7 +1238,7 @@ static void explain(CrashFinding *x, int n_bsod_groups, int hw_fatal, int hw_cor
         uint32_t code = x->nmods ? x->mods[best].code : 0;
         x->code = code; copy(x->module, 96, mod, -1);
         if (x->nmods) file_company(mod, x->mods[best].path[0] ? x->mods[best].path : NULL, x->company, 96, x->desc, 128, x->version, 48);
-        if (x->nmods) copy(x->version, 48, x->mods[best].version, -1);   // the crash's version; none when unknown (never the file's now)
+        if (x->nmods) { keep_desc_if_same(x->desc, x->version, x->mods[best].version); copy(x->version, 48, x->mods[best].version, -1); }   // the crash's version; none when unknown (never the file's now)
         const Exc *e = exception(code);
         swprintf(x->title, 160, L"%ls stopped working", x->app);
         if (e) swprintf(m, MC, L"Error 0x%08X, %ls: %ls.", code, e->name, e->meaning);
@@ -1390,8 +1401,8 @@ CrashReport *crash_analyze(Store *s, SRWLOCK *lock, const wchar_t *path, int fla
     }
     else if (path)
     {
-        r->dumps_found = 1;
         analyze_dump(path, &l, notes, 2000, r->symbols);
+        r->dumps_found = l.n ? 1 : 0;   // a text file is no dump found
         if (!l.n) swprintf(notes + wcslen(notes), 2000 - wcslen(notes), L"%ls is not a crash dump this program can read.\n", file_part(path));
         swprintf(r->scope, 200, L"The dump %ls.", file_part(path));
     }

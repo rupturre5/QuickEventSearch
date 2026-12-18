@@ -260,7 +260,7 @@ static bool parse_range(const wchar_t *s, int n, IntervalFn interval, bool dash,
     }
     if (n >= 2 && s[0] == '>' && s[1] == '=') { if (!interval(s + 2, n - 2, lo, &a)) return false; *hi = INT64_MAX; return true; }
     if (n >= 2 && s[0] == '<' && s[1] == '=') { if (!interval(s + 2, n - 2, &a, hi)) return false; *lo = INT64_MIN; return true; }
-    if (n >= 1 && s[0] == '>') { if (!interval(s + 1, n - 1, &a, &b)) return false; *lo = b; *hi = INT64_MAX; return true; }
+    if (n >= 1 && s[0] == '>') { if (!interval(s + 1, n - 1, &a, &b) || b == INT64_MAX) return false; *lo = b; *hi = INT64_MAX; return true; }   // >2^63-2: nothing above (it read as reversed)
     if (n >= 1 && s[0] == '<') { if (!interval(s + 1, n - 1, &a, &b)) return false; *lo = INT64_MIN; *hi = a; return true; }
     if (n >= 1 && s[0] == '=') { s++; n--; }
     return interval(s, n, lo, hi);

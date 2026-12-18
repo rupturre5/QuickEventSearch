@@ -97,6 +97,7 @@ bool dlg_settings(HWND owner, const Theme *t, AppSettings *s, const wchar_t *ind
 typedef bool (*EventGetter)(int k, wchar_t **title, wchar_t **text, wchar_t **xml);
 void dlg_event(HWND owner, const Theme *t, int k, EventGetter get);
 bool dlg_event_retitle(const wchar_t *title);   // false when Event Properties is not open
+void dlg_event_nav(bool prev, bool next);       // Previous and Next greyed at the ends of the results
 
 // A text shown read-only (log properties).
 void dlg_text(HWND owner, const Theme *t, const wchar_t *title, const wchar_t *text);
