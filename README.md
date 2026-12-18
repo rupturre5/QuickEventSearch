@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.8.4
+## Status: 1.9.0
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -140,7 +140,18 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   again (1.8.3 stopped them as costly after half a second); only lists of more than 16 alternatives and classes of
   more than 64 ranges are counted as extra work, a long text may take longer before it is given up on, and the
   characters a scan looks at count toward the search's budget (`[\w.-]+@[\w.-]+` no longer runs past it).
-- **Tests:** `build-native.cmd test`: 160 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Since 1.9.0:** the uninstaller's "delete your index and settings" deletes the real data folder
+  (`%LOCALAPPDATA%\QuickEventSearch`; it deleted an empty `data` folder in the install folder), and setup no longer
+  makes that folder; with regex on, a pattern that starts with `(` and goes on after its `)` (`regex:<(ab)+>`) is a
+  pattern, not a group of the search; the window's place and column widths are saved when Windows ends the session;
+  Organize filters refuses two filters of one name; crash reports give a module's version at the time of the crash
+  (the event's or the dump's, not the file's now), and a cut-short program dump or a file that only starts with
+  `MDMP` no longer makes up a crash; `qes` reports a bad number (n, days 1–3650, threads 0–64, a record) as wrong
+  arguments; each build makes the guide again (1.8.4 shipped the 1.8.3 guide); a list with a quoted value
+  (`source:"Service Control Manager";disk`, as Filter Current Log writes it) finds each value (it found nothing);
+  `level:information` finds the events of a provider's own level (above 5) shown as Information; `date:` with an
+  hour past 23 or a minute past 59 is a bad date (it went on into the next days).
+- **Tests:** `build-native.cmd test`: 173 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan

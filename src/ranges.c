@@ -139,6 +139,7 @@ static bool literal_date(const wchar_t *s, int n, int64_t *lo, int64_t *hi)
     if (pc == 0) return false;
     for (int k = 0; k < pc; k++) if (!all_digits(parts[k], plens[k])) return false;
     int64_t h = to_int(parts[0], plens[0]), mi = pc > 1 ? to_int(parts[1], plens[1]) : 0, se = pc > 2 ? to_int(parts[2], plens[2]) : 0;
+    if (pc > 3 || h > 23 || mi > 59 || se > 59) return false;   // T24, T99, 12:60: a bad date, not a time days later
     int64_t secs = h * 3600 + mi * 60 + se;
     LocalTime at = lt_add_days(a, (int)(secs / 86400));
     secs %= 86400;

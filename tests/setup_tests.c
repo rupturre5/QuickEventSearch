@@ -48,6 +48,9 @@ int wmain(int argc, wchar_t **argv)
     GetTempPathW(MAX_PATH, tmp);
     swprintf(base, MAX_PATH, L"%lsqes-setup-test-%lu", tmp, GetCurrentProcessId());
     CreateDirectoryW(base, NULL);
+    // the data folder is the program's own (%LOCALAPPDATA%\QuickEventSearch): here a test one, never the real one
+    wchar_t home[MAX_PATH]; swprintf(home, MAX_PATH, L"%ls\\data", base);
+    SetEnvironmentVariableW(L"QUICKEVENTSEARCH_HOME", home);
 
     Setup s = { 0 };
     s.root = HKEY_CURRENT_USER;
@@ -101,7 +104,8 @@ int wmain(int argc, wchar_t **argv)
     setup_file(&s, EXE_NAME L".new", f);
     check(all && !exists(f), "the program, uninstaller, icon and guide are in the folder (no .new left)");
     setup_data_dir(&s, f);
-    check(exists(f), "the data folder");
+    setup_file(&s, L"data", v);
+    check(!wcscmp(f, home) && !exists(v), "the data folder is the program's own, none in the install folder");
     check(exists(s.start_menu_lnk) && exists(s.guide_lnk) && !exists(s.desktop_lnk), "Start menu and guide shortcuts, no desktop shortcut");
     check(reg_has(&s, L"Uninstall\\" UNINSTALL_KEY_NAME, L"DisplayVersion", v) && !wcscmp(v, L"1.1.8"), "Settings > Apps: the version");
     check(reg_has(&s, L"Uninstall\\" UNINSTALL_KEY_NAME, L"InstallLocation", v) && !wcscmp(v, s.dir), "Settings > Apps: the folder");
@@ -112,7 +116,7 @@ int wmain(int argc, wchar_t **argv)
     check(setup_registered_dir(&s, v) && !wcscmp(v, s.dir), "the registered folder");
 
     printf("-- update\n");
-    setup_data_dir(&s, f); wcscat(f, L"\\settings.json");
+    setup_data_dir(&s, f); CreateDirectoryW(f, NULL); wcscat(f, L"\\settings.json");
     write_text(f, "{ \"theme\": \"Dark\" }");
     o.desktop = true; o.autostart = false; o.start_menu = false;
     c = setup_install(&s, &p, L"1.1.9", o, msg, 1200);
@@ -130,6 +134,7 @@ int wmain(int argc, wchar_t **argv)
     check(all && exists(f), "the program files are gone, the data stays");
     check(!exists(s.desktop_lnk) && !reg_has(&s, L"Uninstall\\" UNINSTALL_KEY_NAME, L"DisplayVersion", NULL), "no shortcut, no Apps entry");
     check(!setup_installed(&s, ver, 64, NULL), "not installed any more");
+    CreateDirectoryW(s.dir, NULL);   // the folder, emptied, was removed: the user's own file is put back in it
     setup_file(&s, L"mine.txt", v); write_text(v, "a file of the user's");
     o = setup_default_options();
     check(setup_install(&s, &p, L"1.1.8", o, msg, 1200) == EXIT_OK, "install again");
@@ -154,6 +159,7 @@ int wmain(int argc, wchar_t **argv)
     swprintf(d, MAX_PATH, L"%ls\\Start", base); RemoveDirectoryW(d);
     swprintf(d, MAX_PATH, L"%ls\\Desktop", base); RemoveDirectoryW(d);
     swprintf(d, MAX_PATH, L"%ls\\Program Files", base); RemoveDirectoryW(d);
+    RemoveDirectoryW(home);
     RemoveDirectoryW(base);
     printf("Setup tests: %d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;

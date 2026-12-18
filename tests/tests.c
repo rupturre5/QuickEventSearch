@@ -114,6 +114,10 @@ int main(void)
     expect(s, L"case:(Spooler | NOTHERE)", 1);
     expect(s, L"regex:<Spool(er)>", 1);           // a ( inside a word keeps its ) and | in the word
     expect(s, L"regex:<Spool(er|xx)>", 1);
+    expect(s, L"regex:<(Spool)+er>", 1);          // a pattern that starts with ( and goes on after its ): the pattern's
+    expect(s, L"regex:(xx|Spool)er", 1);
+    expect(s, L"regex:<(Sp\\)?ool)+er>", 1);
+    expect(s, L"regex:<(Spooler) service>", 1);   // a ( ) followed by a space is still a group of the search
     expect(s, L"<spool(er)>", 0);                 // not a regex: the word as written
     expect(s, L"count:3abc", -1);
     expect(s, L"OR spooler", 1);
@@ -174,6 +178,21 @@ int main(void)
     check(count(s, L"id:abc") < 0, "a bad number is an error");
     check(count(s, L"level:loud") < 0, "a bad level is an error");
     check(count(s, L"date:notadate") < 0, "a bad date is an error");
+    check(count(s, L"date:2026-12-03T24") < 0 && count(s, L"date:2026-12-03T99") < 0 && count(s, L"date:2026-12-03T12:60") < 0,
+          "an hour past 23 or a minute past 59 is a bad date (it went on into the next days)");
+    expect(s, L"source:\"Service Control Manager\";eventlog", 2);   // a list with a quoted value: each value
+    expect(s, L"source:eventlog;\"Service Control Manager\"", 2);
+    expect(s, L"source:\"Service Control Manager\";", 1);
+    {   // a provider's own level (16) shows as Information: level:information finds it, and so does level:16
+        Store *lv = store_new();
+        add(lv, L"Application", 1, ft(2026, 12, 1, 8), 16, 8025, L"Microsoft-Windows-HelloForBusiness", L"A provider level.", L"", L"");
+        add(lv, L"Application", 2, ft(2026, 12, 1, 9), 2, 1000, L"Application Error", L"An error.", L"", L"");
+        expect(lv, L"level:information", 1);
+        expect(lv, L"level:4", 1);
+        expect(lv, L"level:16", 1);
+        expect(lv, L"!level:information", 1);
+        store_free(lv);
+    }
     check(count(s, L"regex:\"(\"") < 0, "a bad regex is an error");
     {
         WBuf deep; wb_init(&deep);
@@ -370,6 +389,9 @@ int main(void)
         check(crash_dump_header(h, sizeof(h), &d) && d.kernel && d.bits == 64, "kernel dump header recognized");
         check(d.code == 0x3B && d.p[1] == 0xFFFFF80374D3A057ULL && d.build == 19045 && d.dump_type == 4 && d.time == t, "kernel dump header fields");
         memcpy(h, "MDMP", 4);
+        check(!crash_dump_header(h, sizeof(h), &d), "a file that only starts with MDMP is not a dump");
+        uint32_t ver = 0x0000A793, streams = 12, rva = 32;
+        memcpy(h + 4, &ver, 4); memcpy(h + 8, &streams, 4); memcpy(h + 12, &rva, 4);
         check(crash_dump_header(h, sizeof(h), &d) && !d.kernel, "user dump recognized");
         memcpy(h, "ABCD", 4);
         check(!crash_dump_header(h, sizeof(h), &d), "not a dump");

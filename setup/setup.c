@@ -278,7 +278,7 @@ static void refresh_state(void)
     EnableWindow(folder_edit, !inst); EnableWindow(browse, !inst);
     if (inst) SetWindowTextW(folder_edit, S.dir);
     SetWindowTextW(folder_note, inst ? L"QuickEventSearch is installed here; updates go to the same folder. To use another folder, uninstall it first."
-                                     : L"Settings and the index go in its data folder, shared by all users of this computer.");
+                                     : L"Each user's settings and index go in their own data folder (%LOCALAPPDATA%\\QuickEventSearch).");
     if (is_uninstaller) swprintf(t, 600, inst ? L"Installed: version %ls in %ls." : L"Not installed.", ver[0] ? ver : L"unknown", S.dir);
     else if (inst) swprintf(t, 600, L"Installed: version %ls. This setup: version %ls.", ver[0] ? ver : L"unknown", VERSION);
     else swprintf(t, 600, L"Not installed yet. This setup: version %ls.", VERSION);
@@ -490,7 +490,7 @@ static int run_window(bool start_with_uninstall, int show_cmd)
     desc = label(L"QuickEventSearch indexes the Windows event logs and finds any event by its message, source, ID, level, log or date "
                  L"the moment you type, with a timeline of what it found. It starts fast, uses little memory and needs no runtime.", f_body, 0);
     all_users = label(L"It installs for all users of this computer, so setup asks for administrator rights. The settings and the index stay on "
-                      L"this computer, in the data folder inside the install folder.", f_body, 0);
+                      L"this computer, in each user's own data folder (%LOCALAPPDATA%\\QuickEventSearch).", f_body, 0);
     close_note = label(is_uninstaller ? L"If QuickEventSearch is running, the uninstaller asks it to save and close first."
                                       : L"If QuickEventSearch is running, setup asks it to save and close first.", f_body, 0);
     guide_link = link(L"Read the user guide (PDF)", ID_GUIDE);
@@ -509,7 +509,7 @@ static int run_window(bool start_with_uninstall, int show_cmd)
     autostart = option(L"Start with Windows (in the tray, so the hotkey always works)", o.autostart, ID_AUTOSTART);
     elevated = option(L"With administrator rights (also reads the Security log)", o.elevated, ID_ELEVATED);
     EnableWindow(elevated, o.autostart);
-    delete_data = option(L"When uninstalling, also delete the index and settings (the data folder)", true, ID_DELETE_DATA);
+    delete_data = option(L"When uninstalling, also delete your index and settings (%LOCALAPPDATA%\\QuickEventSearch)", true, ID_DELETE_DATA);
     status = label(L"", f_body, GRAY);
     b_install = button(L"Install", ID_INSTALL); b_uninstall = button(L"Uninstall", ID_UNINSTALL);
     b_start = button(L"Start QuickEventSearch", ID_START); b_close = button(L"Close", ID_CLOSE);

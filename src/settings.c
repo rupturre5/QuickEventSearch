@@ -195,7 +195,7 @@ void settings_load(AppSettings *s)
         }
     if (s->nfilters == 0) settings_default_filters(s);
     const wchar_t *active = jstr(o, L"Filter", L"Everything");
-    for (int i = 0; i < s->nfilters; i++) if (!wcscmp(s->filters[i].name, active)) s->filter = i;
+    for (int i = 0; i < s->nfilters; i++) if (!wcscmp(s->filters[i].name, active)) { s->filter = i; break; }   // the first of a name, as Organize filters
     JVal *bl = jget(o, L"Bookmarks");
     for (int i = 0; bl && bl->t == J_ARR && i < bl->count; i++)
     {

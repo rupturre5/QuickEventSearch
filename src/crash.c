@@ -203,6 +203,7 @@ typedef struct {
     int64_t time;
     uint32_t code; uint64_t p[4]; bool has_p;
     wchar_t app[96], module[96], module_path[MAX_PATH], app_path[MAX_PATH], detail[160];
+    wchar_t module_version[48];   // the module's version when it crashed (the event's or the dump's), not the file's now
     wchar_t source[96];       // where it was seen
     bool power_button, merged, from_dump;
     int addr_hit;             // the culprit came from a parameter that is an address (1) or the stack (0)
@@ -379,6 +380,7 @@ static void from_events(Store *s, SRWLOCK *lock, Incidents *l, int64_t *oldest)
             Incident *in = add_incident(l, IN_APP, t, L"Application Error 1000");
             data_value(data, 0, in->app, 96);
             data_value(data, 3, in->module, 96);
+            data_value(data, 4, in->module_version, 48);
             data_value(data, 6, v, 300); in->code = (uint32_t)hex(v);
             data_value(data, 10, in->app_path, MAX_PATH);
             data_value(data, 11, in->module_path, MAX_PATH);
@@ -497,7 +499,15 @@ bool crash_dump_header(const uint8_t *h, size_t n, CrashDumpInfo *d)
         memcpy(&d->build, h + 0x0C, 4);
         return true;
     }
-    if (n >= 4 && !memcmp(h, "MDMP", 4)) { d->kernel = false; return true; }
+    // a minidump (MINIDUMP_HEADER, 32 bytes): "MDMP", the version's low word 0xA793, then its streams and where their
+    // list is: a file that only starts with "MDMP" is not one
+    if (n >= 32 && !memcmp(h, "MDMP", 4))
+    {
+        uint32_t ver, streams, rva;
+        memcpy(&ver, h + 4, 4); memcpy(&streams, h + 8, 4); memcpy(&rva, h + 12, 4);
+        if ((ver & 0xFFFF) != 0xA793 || streams == 0 || streams > 4096 || rva < 32) return false;
+        d->kernel = false; return true;
+    }
     return false;
 }
 
@@ -581,6 +591,27 @@ static bool module_at(Engine *g, uint64_t addr, wchar_t *name, int cap, wchar_t 
     copy(name, cap, file_part(img), -1);
     if (path) copy(path, pcap, img, -1);
     return name[0] != 0;
+}
+
+// The version of a module as the dump recorded it (the file on disk may have been updated since).
+static void dump_module_version(Engine *g, const wchar_t *name, wchar_t *ver, int cap)
+{
+    ver[0] = 0;
+    if (!name[0]) return;
+    ULONG n = 0, un = 0;
+    if (FAILED(g->symbols->lpVtbl->GetNumberModules(g->symbols, &n, &un))) return;
+    for (ULONG i = 0; i < n; i++)
+    {
+        wchar_t img[MAX_PATH] = L"";
+        g->symbols->lpVtbl->GetModuleNameStringWide(g->symbols, DEBUG_MODNAME_IMAGE, i, 0, img, MAX_PATH, NULL);
+        if (!img[0]) g->symbols->lpVtbl->GetModuleNameStringWide(g->symbols, DEBUG_MODNAME_MODULE, i, 0, img, MAX_PATH, NULL);
+        if (_wcsicmp(file_part(img), name)) continue;
+        ULONG64 base; VS_FIXEDFILEINFO fi;
+        if (SUCCEEDED(g->symbols->lpVtbl->GetModuleByIndex(g->symbols, i, &base)) &&
+            SUCCEEDED(g->symbols->lpVtbl->GetModuleVersionInformationWide(g->symbols, i, base, L"\\", &fi, sizeof(fi), NULL)) && fi.dwSignature == 0xFEEF04BD)
+            swprintf(ver, cap, L"%u.%u.%u.%u", HIWORD(fi.dwFileVersionMS), LOWORD(fi.dwFileVersionMS), HIWORD(fi.dwFileVersionLS), LOWORD(fi.dwFileVersionLS));
+        return;
+    }
 }
 
 static void append(wchar_t **s, const wchar_t *line)
@@ -687,6 +718,9 @@ static void analyze_dump(const wchar_t *path, Incidents *l, wchar_t *notes, int 
         size_t len = wcslen(notes);
         swprintf(notes + len, ncap - len, L"%ls: %ls\n", file_part(path), err);
         engine_close(&g);
+        // a user dump the engine cannot open (cut short, damaged) holds nothing to report: no made-up crash from it
+        // (a kernel dump's header alone still gives the stop code and its parameters)
+        if (!d.kernel) { xfree(l->v[idx].stack); xfree(l->v[idx].drivers); l->n--; }
         return;
     }
     in = &l->v[idx];
@@ -756,6 +790,7 @@ static void analyze_dump(const wchar_t *path, Incidents *l, wchar_t *notes, int 
             }
         }
     }
+    dump_module_version(&g, in->module, in->module_version, 48);
     engine_close(&g);
 }
 
@@ -862,7 +897,7 @@ static void merge_bsods(Incidents *l)
             // keep the one with a dump (it knows the module), with the earlier time (the crash, not the restart)
             Incident *keep = b->from_dump && !a->from_dump ? b : a, *drop = keep == a ? b : a;
             if (drop->time < keep->time && !keep->from_dump) keep->time = drop->time;
-            if (!keep->module[0] && drop->module[0]) { copy(keep->module, 96, drop->module, -1); copy(keep->module_path, MAX_PATH, drop->module_path, -1); keep->addr_hit = drop->addr_hit; }
+            if (!keep->module[0] && drop->module[0]) { copy(keep->module, 96, drop->module, -1); copy(keep->module_path, MAX_PATH, drop->module_path, -1); copy(keep->module_version, 48, drop->module_version, -1); keep->addr_hit = drop->addr_hit; }
             if (!keep->detail[0]) copy(keep->detail, 160, drop->detail, -1);
             if (!keep->stack) { keep->stack = drop->stack; drop->stack = NULL; }
             if (!keep->drivers) { keep->drivers = drop->drivers; drop->drivers = NULL; }
@@ -909,7 +944,7 @@ static void merge_bsods(Incidents *l)
             if (i == j || e->merged || e->kind != IN_APP || e->from_dump) continue;
             int64_t dt = d->time > e->time ? d->time - e->time : e->time - d->time;
             if (dt >= 5 * MINUTE || !is(d->app, e->app) || (d->code && e->code && d->code != e->code)) continue;
-            if (d->module[0] && !core_module(d->module)) { copy(e->module, 96, d->module, -1); copy(e->module_path, MAX_PATH, d->module_path, -1); }
+            if (d->module[0] && !core_module(d->module)) { copy(e->module, 96, d->module, -1); copy(e->module_path, MAX_PATH, d->module_path, -1); copy(e->module_version, 48, d->module_version, -1); }
             if (d->detail[0]) copy(e->detail, 160, d->detail, -1);
             e->from_dump = true;
             e->stack = d->stack; d->stack = NULL;
@@ -961,6 +996,7 @@ static void describe_module(CrashFinding *x, const Incident *in)
 {
     copy(x->module, 96, in->module, -1);
     file_company(in->module, in->module_path[0] ? in->module_path : NULL, x->company, 96, x->desc, 128, x->version, 48);
+    if (in->module_version[0]) copy(x->version, 48, in->module_version, -1);   // the crash's version, not the file's now
 }
 
 static int severity(const CrashFinding *x) { return x->kind == CF_BSOD ? 0 : x->kind == CF_STOP ? 1 : x->kind == CF_HARDWARE ? 2 : x->kind == CF_GPU ? 3 : x->kind == CF_DISK ? 4 : x->kind == CF_DUMPFAIL ? 5 : x->kind == CF_APP ? 6 : 7; }
@@ -1038,8 +1074,8 @@ static void build_findings(Incidents *l, Findings *out, int *n_hw_fatal, int *n_
             {
                 int m;
                 for (m = 0; m < x->nmods; m++) if (is(x->mods[m].name, in->module) && x->mods[m].code == in->code) break;
-                if (m == x->nmods && m < 8) { copy(x->mods[m].name, 96, in->module, -1); copy(x->mods[m].path, MAX_PATH, in->module_path, -1); x->mods[m].code = in->code; x->nmods++; }
-                if (m < 8) x->mods[m].count++;
+                if (m == x->nmods && m < 8) { copy(x->mods[m].name, 96, in->module, -1); copy(x->mods[m].path, MAX_PATH, in->module_path, -1); copy(x->mods[m].version, 48, in->module_version, -1); x->mods[m].code = in->code; x->nmods++; }
+                if (m < 8) { x->mods[m].count++; if (!x->mods[m].version[0]) copy(x->mods[m].version, 48, in->module_version, -1); }
                 if (in->detail[0] && !x->detail[0]) copy(x->detail, 160, in->detail, -1);
             }
             break;
@@ -1153,6 +1189,7 @@ static void explain(CrashFinding *x, int n_bsod_groups, int hw_fatal, int hw_cor
         uint32_t code = x->nmods ? x->mods[best].code : 0;
         x->code = code; copy(x->module, 96, mod, -1);
         if (x->nmods) file_company(mod, x->mods[best].path[0] ? x->mods[best].path : NULL, x->company, 96, x->desc, 128, x->version, 48);
+        if (x->nmods && x->mods[best].version[0]) copy(x->version, 48, x->mods[best].version, -1);   // the crash's version
         const Exc *e = exception(code);
         swprintf(x->title, 160, L"%ls stopped working", x->app);
         if (e) swprintf(m, MC, L"Error 0x%08X, %ls: %ls.", code, e->name, e->meaning);

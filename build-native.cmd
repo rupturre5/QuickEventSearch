@@ -38,6 +38,10 @@ set "CORE=src\util.c src\evt.c src\regex.c src\ranges.c src\store.c src\collect.
 set "APP=src\json.c src\settings.c src\dialogs.c src\timeline.c src\pdf.c src\report.c src\app.c"
 set "SETUPLIBS=kernel32.lib user32.lib advapi32.lib shell32.lib ole32.lib gdi32.lib comctl32.lib version.lib wevtapi.lib"
 set "GUIDE="
+rem the guide is made again each build, so its version is this build's (1.8.4 shipped the 1.8.3 guide); without Edge
+rem the PDF already in docs is kept
+echo Building docs\QuickEventSearch-User-Guide.pdf ...
+powershell -NoProfile -ExecutionPolicy Bypass -File docs\build-guide.ps1 || echo   (the guide was not made again: the one in docs is used)
 if exist docs\QuickEventSearch-User-Guide.pdf set "GUIDE=/dGUIDE"
 
 echo Building bin\qes.exe ...

@@ -402,6 +402,16 @@ static void f_ok(void)
             MessageBoxW(dlg, L"This filter has a search but no name. Give it a name, or clear its search to drop it.", dlg_title(), MB_OK | MB_ICONWARNING);
             return;
         }
+    // two filters of one name: the chosen filter is saved by its name, so the next start could pick the other one
+    for (int i = 0; i < nwf; i++)
+        for (int j = i + 1; j < nwf && !blank(wf[i].name); j++)
+            if (!_wcsicmp(wf[i].name, wf[j].name))
+            {
+                list_select(j); f_load(); SetFocus(item(ID_NAME));
+                wchar_t m[300]; swprintf(m, 300, L"Two filters are named \"%.200ls\". Give this one another name.", wf[j].name);
+                MessageBoxW(dlg, m, dlg_title(), MB_OK | MB_ICONWARNING);
+                return;
+            }
     // a filter whose search or macro is in error (red) is not saved as it is
     int was = f_cur;
     for (int i = 0; i < nwf; i++)
@@ -812,7 +822,7 @@ static const wchar_t *const Syntax[][2] = {
     { L"user: computer:", L"The account (DOMAIN\\user), the computer" }, { L"pid: record:", L"Process ID, record number" },
     { L"date: time: dm:", L"When it was logged (see below)" },
     { L"#Lists and modifiers" }, { L"a;b;c", L"Any of them: id:41;6008  source:disk;ntfs" },
-    { L"case: nocase:", L"Match case" }, { L"ww: noww:", L"Match whole words" }, { L"diacritics:", L"Match diacritical marks" },
+    { L"case: nocase:", L"Match case" }, { L"ww: noww:", L"Match whole words (words and phrases; not wildcards or regex)" }, { L"diacritics:", L"Match diacritical marks" },
     { L"regex:", L"A regular expression: regex:\"fail(ed|ure)\"" },
     { L"regex escapes", L"\\d \\w \\s (and \\D \\W \\S, not inside [ ]), \\b \\B, \\n \\t \\r \\f \\v \\0, \\ before a symbol; others (\\p{L}, \\x41, [[:alpha:]]) are errors" }, { L"case:<a b>", L"A modifier applies to a whole group" },
     { L"count:<n>", L"At most n results (n a whole number from 1)" },

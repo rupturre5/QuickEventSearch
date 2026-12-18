@@ -28,6 +28,8 @@
 // Text fields, as bits.
 enum { T_MESSAGE = 1, T_SOURCE = 2, T_LOG = 4, T_TASK = 8, T_DATA = 16, T_COMPUTER = 32, T_USER = 64, T_ALL = 127 };
 enum { N_ID, N_LEVEL, N_PID, N_RECORD, N_TIME };
+// The level an event shows: 0 (LogAlways) and a provider's own levels above 5 show as Information (evt_level_name).
+#define SHOWN_LEVEL(l) ((l) == 0 || (l) > 5 ? 4 : (l))
 typedef enum { Q_AND, Q_OR, Q_NOT, Q_TEXT, Q_NUM, Q_TRUE } Kind;
 
 typedef struct {
@@ -63,7 +65,29 @@ typedef struct Parser {
     int macro_depth;          // macros inside macros, at most 8 deep (a macro that names itself ends there)
     int terms;                // words and fields read: at most MAX_TERMS
     bool empty;               // the last operand was nothing (the end, or a closing bracket): a NOT before it is dropped
+    bool paren_word;          // the next word starts with a regex's ( (regex:<(ab)+>): its ) and | belong to the word
 } Parser;
+
+// With regex on, a ( that starts a pattern such as (ab)+, (a|b)* or (.*)*x is the pattern's, not a group of the search:
+// it is when its ) is followed by more of the word (a quantifier or a character), with no space in between.
+static bool regex_paren_word(const Parser *p, bool regex)
+{
+    if (!regex || p->i >= p->n || p->s[p->i] != '(') return false;
+    int d = 0;
+    for (int j = p->i; j < p->n; j++)
+    {
+        wchar_t c = p->s[j];
+        if (c == '\\' && j + 1 < p->n) { j++; continue; }
+        if (c == ' ' || c == '\t' || c == '"') return false;
+        if (c == '(') d++;
+        else if (c == ')' && --d == 0)
+        {
+            wchar_t nx = j + 1 < p->n ? p->s[j + 1] : 0;
+            return nx && nx != ' ' && nx != '\t' && nx != '|' && nx != '>' && nx != ')';
+        }
+    }
+    return false;
+}
 
 static Node *node(Kind k) { Node *n = xcalloc(1, sizeof(Node)); n->kind = k; return n; }
 
@@ -105,8 +129,10 @@ static wchar_t *word(Parser *p, int group, bool *quoted)
     int depth = 0;   // ( opened inside the word: its ) belongs to the word, not to the group around it (regex:<pipe(line)>)
     while (p->i < p->n && (depth > 0 && (p->s[p->i] == ')' || p->s[p->i] == '|') ? true : !at_end_of_term(p, group)))
     {
-        if (p->s[p->i] == '(' && b.len > 0) depth++;
+        if (p->s[p->i] == '\\' && depth > 0 && p->i + 1 < p->n) { wb_addc(&b, p->s[p->i++]); wb_addc(&b, p->s[p->i++]); continue; }   // \( \) \|
+        if (p->s[p->i] == '(' && (b.len > 0 || p->paren_word)) depth++;
         else if (p->s[p->i] == ')' && depth > 0) depth--;
+        p->paren_word = false;
         if (p->s[p->i] == '"')
         {
             *quoted = true; p->i++;
@@ -337,7 +363,7 @@ static Node *term(Parser *p, int group)
         else if (k == 3) o.whole_word = false; else if (k == 4) o.regex = true; else o.diacritics = true;
         nmods++;
     }
-    if (nmods && p->i < p->n && (p->s[p->i] == '<' || p->s[p->i] == '('))
+    if (nmods && p->i < p->n && (p->s[p->i] == '<' || (p->s[p->i] == '(' && !regex_paren_word(p, o.regex))))
     {   // case:<a b>: the modifiers hold for the whole group
         SearchOptions keep = p->o;
         p->o = o; p->terms--;
@@ -383,17 +409,28 @@ static Node *term(Parser *p, int group)
         return node(Q_TRUE);
     }
     bool quoted;
+    p->paren_word = regex_paren_word(p, o.regex);
+    int raw_at = p->i;
     wchar_t *v = word(p, group, &quoted);
     Node *r;
     if (f < 0) r = text_node(p, T_ALL, v, o);
     else
     {
         // a list: any of its values (a quoted value is one value, ; and all)
+        // the list as written: a ; inside quotes is part of its value ("Service Control Manager";disk is two values)
         Node *any = node(Q_OR);
-        wchar_t *ctx = NULL, *copy = wdup(v);
-        for (wchar_t *part = quoted ? copy : wcstok(copy, L";", &ctx); part; part = quoted ? NULL : wcstok(NULL, L";", &ctx))
-            add_kid(any, Fields[f].num >= 0 ? num_node(p, Fields[f].num, part, Fields[f].name) : text_node(p, Fields[f].text, part, o));
-        xfree(copy);
+        WBuf part; wb_init(&part);
+        bool inq = false;
+        for (int k = raw_at; k <= p->i; k++)
+        {
+            wchar_t c = k < p->i ? p->s[k] : ';';
+            if (c == '"') { inq = !inq; continue; }
+            if (c != ';' || (inq && k < p->i)) { wb_addc(&part, c); continue; }
+            if (part.len)
+                add_kid(any, Fields[f].num >= 0 ? num_node(p, Fields[f].num, part.s, Fields[f].name) : text_node(p, Fields[f].text, part.s, o));
+            wb_free(&part); wb_init(&part);
+        }
+        wb_free(&part);
         if (any->nkids == 0) { if (Fields[f].num >= 0) fail(p, L"A value is missing: %ls:", Fields[f].name); else add_kid(any, text_node(p, Fields[f].text, L"", o)); }
         if (any->nkids == 1) { r = any->kids[0]; any->nkids = 0; node_free(any); } else r = any;
     }
@@ -427,7 +464,7 @@ static Node *unary(Parser *p, int group)
         add_kid(n, kid);
         return n;
     }
-    if (c == '<' || c == '(')
+    if (c == '<' || (c == '(' && !regex_paren_word(p, p->o.regex)))
     {
         wchar_t close = c == '<' ? '>' : ')';
         p->i++;
@@ -556,7 +593,9 @@ static bool eval(Node *n, const Store *s, int i)
         switch (n->num)
         {
         case N_ID: v = s->id[i]; break;
-        case N_LEVEL: v = s->level[i] == 0 ? 4 : s->level[i]; break;   // LogAlways shows as Information
+        case N_LEVEL:   // as shown (level:information finds a level 16 shown as Information), or as recorded (level:16)
+            if (s->level[i] >= n->lo && s->level[i] < n->hi) return true;
+            v = SHOWN_LEVEL(s->level[i]); break;
         case N_PID: v = s->pid[i]; break;
         case N_RECORD: v = (int64_t)s->record[i]; break;
         default: v = s->time[i]; break;
@@ -566,7 +605,7 @@ static bool eval(Node *n, const Store *s, int i)
     case Q_TEXT:
     {
         if (n->also_id && s->id[i] == n->idval) return true;
-        if (n->also_level && (s->level[i] == 0 ? 4 : s->level[i]) == n->also_level) return true;   // LogAlways shows as Information
+        if (n->also_level && SHOWN_LEVEL(s->level[i]) == n->also_level) return true;   // as shown
         Pat *pt = &n->pat;
         int f = n->fields;
         return ((f & T_MESSAGE) && pat_match(pt, s, s->message[i])) || ((f & T_SOURCE) && pat_match(pt, s, s->provider[i])) ||
@@ -663,7 +702,7 @@ static int by_column(void *ctx, const void *pa, const void *pb)
     int a = *(const int *)pa, b = *(const int *)pb, r = 0;
     switch (c->column)
     {
-    case COL_LEVEL: { int la = s->level[a] ? s->level[a] : 4, lb = s->level[b] ? s->level[b] : 4; r = (la > lb) - (la < lb); break; }   // Critical first
+    case COL_LEVEL: { int la = SHOWN_LEVEL(s->level[a]), lb = SHOWN_LEVEL(s->level[b]); r = (la > lb) - (la < lb); break; }   // Critical first
     case COL_SOURCE: r = text_cmp(s, s->provider[a], s->provider[b]); break;
     case COL_ID: r = (s->id[a] > s->id[b]) - (s->id[a] < s->id[b]); break;
     case COL_TASK: r = text_cmp(s, s->task_name[a], s->task_name[b]); break;

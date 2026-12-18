@@ -2686,6 +2686,19 @@ static void run_action(void)
     if (a >= 0 && a < NACTIONS && Actions[a].cmd) PostMessageW(hwnd, WM_COMMAND, MAKEWPARAM(Actions[a].cmd, 0), 0);
 }
 
+// The window's place, whether it is maximized, the column widths and every choice: saved on exit and when Windows ends
+// the session.
+static void save_window_state(HWND h)
+{
+    read_widths();
+    WINDOWPLACEMENT wpl = { sizeof(wpl) };
+    GetWindowPlacement(h, &wpl);
+    RECT r = wpl.rcNormalPosition;
+    S.win_x = r.left; S.win_y = r.top; S.win_w = r.right - r.left; S.win_h = r.bottom - r.top;
+    S.maximized = wpl.showCmd == SW_SHOWMAXIMIZED || maximize_when_shown;   // never shown: keep what was saved
+    save_settings();
+}
+
 static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == taskbar_created && taskbar_created) { tray_add(); return 0; }
@@ -2918,7 +2931,9 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_APP_SHOW: show_window(); return 0;
     case WM_APP_QUIT: note_exit(L"asked to close by setup (the exit event)"); DestroyWindow(h); return 0;
-    case WM_ENDSESSION: if (wp) note_exit(L"Windows is ending the session"); break;
+    case WM_ENDSESSION:   // log-off or shutdown: the process ends without WM_DESTROY, so the window's place and widths are saved here
+        if (wp) { note_exit(L"Windows is ending the session"); save_window_state(h); }
+        break;
     case WM_EXITMENULOOP: menu_closed_at = GetTickCount64(); break;
     case WM_COMMAND:
     {
@@ -3037,13 +3052,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DESTROY:
         RemovePropW(h, INSTANCE_PROP);
     {
-        read_widths();
-        WINDOWPLACEMENT wpl = { sizeof(wpl) };
-        GetWindowPlacement(h, &wpl);
-        RECT r = wpl.rcNormalPosition;
-        S.win_x = r.left; S.win_y = r.top; S.win_w = r.right - r.left; S.win_h = r.bottom - r.top;
-        S.maximized = wpl.showCmd == SW_SHOWMAXIMIZED || maximize_when_shown;   // never shown: keep what was saved
-        save_settings();
+        save_window_state(h);
         Shell_NotifyIconW(NIM_DELETE, &tray);
         UnregisterHotKey(h, HOTKEY_ID);
         PostQuitMessage(0);

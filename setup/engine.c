@@ -59,7 +59,18 @@ static void last_error(wchar_t *out, int cap, const wchar_t *what, const wchar_t
 // ------------------------------------------------------------------ paths
 
 void setup_file(const Setup *s, const wchar_t *name, wchar_t *out) { swprintf(out, MAX_PATH, L"%ls\\%ls", s->dir, name); }
-void setup_data_dir(const Setup *s, wchar_t *out) { swprintf(out, MAX_PATH, L"%ls\\data", s->dir); }
+// The program's data folder, as the program finds it (store.c data_dir): QUICKEVENTSEARCH_HOME, else
+// %LOCALAPPDATA%\QuickEventSearch of the user running setup (each user's index is their own, not in the install folder).
+void setup_data_dir(const Setup *s, wchar_t *out)
+{
+    (void)s;
+    DWORD n = GetEnvironmentVariableW(L"QUICKEVENTSEARCH_HOME", out, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) return;
+    wchar_t *local = NULL;
+    if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, NULL, &local))) swprintf(out, MAX_PATH, L"%ls\\QuickEventSearch", local);
+    else out[0] = 0;
+    CoTaskMemFree(local);
+}
 
 static void known(const KNOWNFOLDERID *id, const wchar_t *name, wchar_t *out)
 {
@@ -144,7 +155,7 @@ static bool retrying(bool (*op)(const wchar_t *, const void *), const wchar_t *p
 }
 static bool op_write(const wchar_t *path, const void *b) { return write_all(path, b); }
 static bool op_move(const wchar_t *to, const void *from) { return MoveFileExW(from, to, MOVEFILE_REPLACE_EXISTING) != 0; }
-static bool op_delete(const wchar_t *path, const void *unused) { (void)unused; return DeleteFileW(path) || GetLastError() == ERROR_FILE_NOT_FOUND; }
+static bool op_delete(const wchar_t *path, const void *unused) { (void)unused; return DeleteFileW(path) || GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND; }   // gone already (its folder too)
 
 static void delete_tree(const wchar_t *dir)
 {
@@ -187,31 +198,6 @@ static void schedule_delete(const wchar_t *file)
     swprintf(cmd, 3 * MAX_PATH + 100, L"\"%ls\\cmd.exe\" /c ping -n 3 127.0.0.1 >nul & del /f /q \"%ls\" & rmdir \"%ls\"", sys, file, dir);
     STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi;
     if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
-}
-
-// Every user of the computer may change files in dir (the data folder).
-static bool allow_users_write(const wchar_t *dir)
-{
-    PSID users = NULL;
-    if (!ConvertStringSidToSidW(L"S-1-5-32-545", &users)) return false;
-    PACL old = NULL, acl = NULL; PSECURITY_DESCRIPTOR sd = NULL;
-    bool ok = false;
-    if (GetNamedSecurityInfoW(dir, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &old, NULL, &sd) == ERROR_SUCCESS)
-    {
-        EXPLICIT_ACCESSW ea = { 0 };
-        ea.grfAccessPermissions = 0x1301BF;   // Modify
-        ea.grfAccessMode = GRANT_ACCESS;
-        ea.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
-        ea.Trustee.TrusteeForm = TRUSTEE_IS_SID; ea.Trustee.TrusteeType = TRUSTEE_IS_GROUP; ea.Trustee.ptstrName = (LPWSTR)users;
-        DWORD r = SetEntriesInAclW(1, &ea, old, &acl);
-        if (r == ERROR_SUCCESS) r = SetNamedSecurityInfoW((LPWSTR)dir, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, acl, NULL);
-        ok = r == ERROR_SUCCESS;
-        if (!ok) SetLastError(r);
-    }
-    if (acl) LocalFree(acl);
-    if (sd) LocalFree(sd);
-    LocalFree(users);
-    return ok;
 }
 
 static HRESULT make_shortcut(const wchar_t *lnk, const wchar_t *target, const wchar_t *icon, const wchar_t *desc)
@@ -508,7 +494,7 @@ static ExitCode install_inner(const Setup *s, const Payload *p, const wchar_t *v
 {
     if (!p->app.data || p->app.size < 1024) { swprintf(msg, cap, L"This setup file is incomplete (%ls is missing). Build it with build-native.cmd.", EXE_NAME); return EXIT_PREREQ; }
     if (running_count() > 0) { swprintf(msg, cap, L"QuickEventSearch is running. Close it and try again."); return EXIT_RUNNING; }
-    wchar_t exe[MAX_PATH], tmp[MAX_PATH], f[MAX_PATH], data[MAX_PATH], err[600];
+    wchar_t exe[MAX_PATH], tmp[MAX_PATH], f[MAX_PATH], err[600];
     setup_file(s, EXE_NAME, exe);
     say(s, L"Installing to %ls", s->dir);
     int r = SHCreateDirectoryExW(NULL, s->dir, NULL);
@@ -529,10 +515,6 @@ static ExitCode install_inner(const Setup *s, const Payload *p, const wchar_t *v
         setup_file(s, UNINST_NAME, f);
         if (!retrying(op_write, f, &p->uninstaller)) { last_error(msg, cap, L"Could not write", f); return EXIT_ERROR; }
     }
-    setup_data_dir(s, data);
-    say(s, L"Preparing the data folder %ls", data);
-    CreateDirectoryW(data, NULL);
-    if (!allow_users_write(data)) { last_error(msg, cap, L"Could not let all users write to", data); return EXIT_ERROR; }
 
     say(s, L"Creating shortcuts");
     set_shortcut(s, s->start_menu_lnk, o.start_menu);
@@ -598,7 +580,7 @@ ExitCode setup_uninstall(const Setup *s, bool delete_data, wchar_t *msg, int cap
         return EXIT_RUNNING;
     }
     setup_data_dir(s, data);
-    if (delete_data && exists(data)) { say(s, L"Deleting the index and settings"); delete_tree(data); }
+    if (delete_data && data[0] && exists(data)) { say(s, L"Deleting the index and settings"); delete_tree(data); }
     // Only setup's own files: the folder may be one the user chose and share with other things.
     const wchar_t *names[] = { EXE_NAME L".new", UNINST_NAME, ICON_NAME, GUIDE_NAME, SETUP_NAME };
     for (int i = 0; i < 5; i++)
@@ -608,7 +590,7 @@ ExitCode setup_uninstall(const Setup *s, bool delete_data, wchar_t *msg, int cap
     }
     if (dir_empty(s->dir)) RemoveDirectoryW(s->dir);
     if (delete_data) swprintf(msg, cap, L"QuickEventSearch has been removed.");
-    else swprintf(msg, cap, L"QuickEventSearch has been removed. Your index and settings were kept in %ls.", data);
+    else swprintf(msg, cap, L"QuickEventSearch has been removed. Your index and settings were kept in %ls.", data[0] ? data : L"your data folder");
     setup_log(L"  %ls", msg);
     return EXIT_OK;
 }

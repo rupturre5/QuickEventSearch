@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
+#include <limits.h>
 #include <fcntl.h>
 #include <io.h>
 #include <winevt.h>
@@ -83,6 +84,14 @@ static int run_search(Store *s, const wchar_t *text, int show, bool quiet)
     return partial ? -1 : n;
 }
 
+// A whole number from lo to hi (the n, days, threads and record numbers): anything else is a usage error, not 0.
+static bool number_arg(const wchar_t *a, long long lo, long long hi, long long *v)
+{
+    wchar_t *end; errno = 0;
+    *v = wcstoll(a, &end, 10);
+    return end != a && !*end && errno != ERANGE && *v >= lo && *v <= hi;
+}
+
 int wmain(int argc, wchar_t **argv)
 {
     qes_console = true;
@@ -93,8 +102,10 @@ int wmain(int argc, wchar_t **argv)
     if (!wcscmp(cmd, L"version")) { wprintf(L"QuickEventSearch %ls\n", QES_VERSION_SHORT); return 0; }
     if (!wcscmp(cmd, L"index") && argc >= 3)
     {
-        int days = argc > 3 ? _wtoi(argv[3]) : 90;
-        if (days <= 0) return usage();
+        long long days = 90, threads = 0;   // days as in Settings (1-3650); threads 0 = one per core
+        if (argc > 3 && !number_arg(argv[3], 1, 3650, &days)) return usage();
+        if (argc > 4 && !number_arg(argv[4], 0, 64, &threads)) return usage();
+        if (argc > 5) return usage();
         wchar_t err[400];
         LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
         Store *s = GetFileAttributesW(argv[2]) != INVALID_FILE_ATTRIBUTES ? open_index(argv[2]) : store_new();
@@ -102,7 +113,7 @@ int wmain(int argc, wchar_t **argv)
         double load = ms_since(t0);
         FILETIME now; GetSystemTimeAsFileTime(&now);
         Collect c = { 0 };
-        c.store = s; c.threads = argc > 4 ? _wtoi(argv[4]) : 0;
+        c.store = s; c.threads = (int)threads;
         c.since = (((int64_t)now.dwHighDateTime << 32) | now.dwLowDateTime) - (int64_t)days * 86400 * 10000000LL;
         QueryPerformanceCounter(&t0);
         int64_t added = collect_run(&c);
@@ -121,7 +132,9 @@ int wmain(int argc, wchar_t **argv)
     {
         Store *s = open_index(argv[2]);
         if (!s) return 1;
-        int r = run_search(s, argv[3], argc > 4 ? _wtoi(argv[4]) : 20, false);
+        long long show = 20;   // 0: the count only
+        if (argc > 4 && !number_arg(argv[4], 0, INT_MAX, &show)) { store_free(s); return usage(); }
+        int r = run_search(s, argv[3], (int)show, false);
         store_free(s);
         return r < 0 ? 1 : 0;
     }
@@ -278,7 +291,9 @@ int wmain(int argc, wchar_t **argv)
     }
     if ((!wcscmp(cmd, L"message") || !wcscmp(cmd, L"xml")) && argc >= 4)
     {
-        uint64_t rec = _wcstoui64(argv[3], NULL, 10);
+        long long recv;
+        if (!number_arg(argv[3], 1, LLONG_MAX, &recv)) return usage();
+        uint64_t rec = (uint64_t)recv;
         bool xml = !wcscmp(cmd, L"xml");
         wchar_t *s = xml ? evt_xml(argv[2], rec) : evt_message(argv[2], rec);
         // an event the log no longer has (or never had) is an error, for scripts
