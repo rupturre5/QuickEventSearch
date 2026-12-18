@@ -117,8 +117,14 @@ bool report_timeline(const ReportInfo *ri, const wchar_t *path, bool pdf, wchar_
     {
         int t = bins[i][0] + bins[i][1] + bins[i][2];
         if (!t) continue;
-        int j = norder < 10 ? norder++ : 9;
-        if (j == 9 && norder == 10) { int u = bins[order[9]][0] + bins[order[9]][1] + bins[order[9]][2]; if (t <= u) continue; }
+        int j;
+        if (norder < 10) j = norder++;   // room left: placed below
+        else
+        {   // full: only one busier than the last of the ten takes its place (the 10th was compared before it was set)
+            int u = bins[order[9]][0] + bins[order[9]][1] + bins[order[9]][2];
+            if (t <= u) continue;
+            j = 9;
+        }
         while (j > 0) { int u = bins[order[j - 1]][0] + bins[order[j - 1]][1] + bins[order[j - 1]][2]; if (u >= t) break; order[j] = order[j - 1]; j--; }
         order[j] = i;
     }

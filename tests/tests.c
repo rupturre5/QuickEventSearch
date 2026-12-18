@@ -134,6 +134,15 @@ int main(void)
         deep[k++] = '"'; deep[k] = 0;
         expect(s, deep, 1);
     }
+    {   // a regex of 3000 alternatives on a long text: stopped (incomplete) quickly, never minutes
+        WBuf b; wb_init(&b); wb_add(&b, L"regex:\"");
+        for (int i = 0; i < 3000; i++) { wchar_t w[16]; swprintf(w, 16, i ? L"|q%dz" : L"q%dz", i); wb_add(&b, w); }
+        wb_add(&b, L"\"");
+        ULONGLONG t0 = GetTickCount64();
+        count(s, b.s);
+        check(GetTickCount64() - t0 < 5000, "a regex of 3000 alternatives ends within seconds");
+        wb_free(&b);
+    }
     {   // 500000 words: refused quickly (at most 4096), with little memory
         wchar_t *big = xmalloc(1000001 * sizeof(wchar_t));
         for (int i = 0; i < 1000000; i += 2) { big[i] = 'a'; big[i + 1] = ' '; }

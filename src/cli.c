@@ -169,7 +169,7 @@ int wmain(int argc, wchar_t **argv)
             wb_free(&b);
         }
         if (n > 50) fwprintf(stdout, L"… and %d more\n", n - 50);
-        if (!n) fwprintf(stdout, L"No error code matches.\n");
+        if (!n) fwprintf(stderr, L"No error code matches.\n");   // the reason of exit 1, on the error output (as the guide says)
         xfree(hits); wb_free(&qb);
         return n ? 0 : 1;
     }

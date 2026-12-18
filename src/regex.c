@@ -261,18 +261,16 @@ static wchar_t fold(const M *m, wchar_t c)
     wchar_t r = c; CharLowerBuffW(&r, 1); return r;
 }
 
-static bool in_class(const M *m, const RNode *c, wchar_t ch)
+static bool in_class(M *m, const RNode *c, wchar_t ch)
 {
     bool hit = false;
+    m->steps += c->nranges >> 4;   // a class of thousands of ranges costs its size (the search's budget counts it)
+    wchar_t l = ch, u = ch;
+    if (m->icase) { l = fold(m, ch); u = (wchar_t)towupper(ch); }   // once, not once per range
     for (int k = 0; k < c->nranges && !hit; k++)
     {
         const Range *r = &c->ranges[k];
-        if (ch >= r->lo && ch <= r->hi) hit = true;
-        else if (m->icase)
-        {
-            wchar_t l = fold(m, ch), u = (wchar_t)towupper(ch);
-            hit = (l >= r->lo && l <= r->hi) || (u >= r->lo && u <= r->hi);
-        }
+        hit = (ch >= r->lo && ch <= r->hi) || (m->icase && ((l >= r->lo && l <= r->hi) || (u >= r->lo && u <= r->hi)));
     }
     return hit != c->negate;
 }
@@ -300,6 +298,8 @@ static bool match_group(M *m, const RNode *g, int i, const Cont *after)
     // A repeated group recurses one frame per character consumed: cap the depth so (a|b)* on long
     // content cannot blow the 256 KB worker stack -- it fails the match instead of crashing.
     if (++m->depth > 1000) { m->depth--; return false; }
+    m->steps += g->nalts;   // each alternative tried is work: a | of a thousand words is counted as such
+    if (m->steps > 2000000) { m->depth--; return false; }
     bool ok = false;
     for (int k = 0; k < g->nalts; k++)
     {
@@ -401,7 +401,8 @@ bool regex_match(const Regex *re, const wchar_t *s, int n)
         found = match_group(&m, re->root, start, NULL);
         if (m.steps > 2000000) break;
     }
-    if (m.steps > 1000) InterlockedAdd64(&w->spent, m.steps);
+    if (m.steps > 2000000) InterlockedExchange64(&w->spent, SEARCH_STEPS + 1);   // a text given up on: the results are incomplete (said in red)
+    else if (m.steps > 1000) InterlockedAdd64(&w->spent, m.steps);
     return found;
 }
 

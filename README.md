@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.8.2
+## Status: 1.8.3
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -132,7 +132,11 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   regular expression nests groups at most 50 deep (1000 never ended); `qes crash <folder>` does not print the folder's
   name (a profile folder's is an account's); the escape error lists every escape supported; the guide on exit codes
   and `[[:alpha:]]` matches the program. The syntax window shows its longest descriptions whole (with a scroll bar).
-- **Tests:** `build-native.cmd test`: 157 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Since 1.8.3:** a regular expression with a long alternation (hundreds of words) or a class of thousands of
+  characters is stopped like any costly pattern (it ran for minutes): the status bar says the results are incomplete;
+  `qes err` with an unknown code says so on the error output. The timeline report's busiest periods no longer list one
+  period twice.
+- **Tests:** `build-native.cmd test`: 158 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan
