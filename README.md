@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.9.5
+## Status: 1.9.6
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -208,6 +208,12 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   so; a WER BEX report's exception code is read from its own field (it took the offset).
 - **Since 1.9.5:** a second start with the data folder written as `\\?\C:\...` finds the copy running on it; the
   Search menu (200 filters) and the Bookmarks menu (400 bookmarks) say how many more there are and where to find them.
+- **Since 1.9.6:** `qes` commands given more arguments than they take, or an option they do not know
+  (`qes channels --x`, `qes version extra`), are usage errors (they were ignored; `search`, `batch` and `err` take
+  words as before); a log name Windows refuses (`""`, `a\b`, a file's path) says "There is no log named …" and the
+  Security log says it needs administrator rights, not "error 15000" or "error 5"; output that cannot be written (a
+  full disk, a closed output) ends with exit code 1; the guide says `qes index` with fewer days drops older events and
+  `qes crash` with a folder looks in its subfolders too.
 - **Tests:** `build-native.cmd test`: 193 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 

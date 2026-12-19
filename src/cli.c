@@ -34,7 +34,9 @@ static bool log_exists(const wchar_t *name)
     EVT_HANDLE h = EvtOpenLog(NULL, name, EvtOpenChannelPath);
     if (h) { EvtClose(h); return true; }
     DWORD e = GetLastError();
-    if (e == ERROR_EVT_CHANNEL_NOT_FOUND) fwprintf(stderr, L"There is no log named %ls.\n", name);
+    // a name Windows refuses as a log's name ("", a\b, x/*, a file's path) is no log either, not "error 15000"
+    if (e == ERROR_EVT_CHANNEL_NOT_FOUND || e == ERROR_EVT_INVALID_CHANNEL_PATH) fwprintf(stderr, L"There is no log named %ls.\n", name);
+    else if (e == ERROR_ACCESS_DENIED) fwprintf(stderr, L"The log %ls needs administrator rights (access denied).\n", name);
     else fwprintf(stderr, L"The log %ls cannot be read (error %lu).\n", name, e);
     return false;
 }
@@ -104,13 +106,36 @@ static bool number_arg(const wchar_t *a, long long lo, long long hi, long long *
     return end != a && !*end && errno != ERANGE && *v >= lo && *v <= hi;
 }
 
+static int run(int argc, wchar_t **argv);
+
 int wmain(int argc, wchar_t **argv)
 {
     qes_console = true;
     _setmode(_fileno(stdout), _O_U8TEXT);
     _setmode(_fileno(stderr), _O_U8TEXT);
+    int r = run(argc, argv);
+    // output that could not be written (a full disk, a closed output) ended with 0 as if all was written
+    if (fflush(stdout) != 0 || ferror(stdout))
+    {
+        DWORD e = GetLastError();
+        bool pipe_closed = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_PIPE && (e == ERROR_NO_DATA || e == ERROR_BROKEN_PIPE);
+        if (!pipe_closed) fwprintf(stderr, L"The output could not be written.\n");   // a reader that stopped early (| head) is not news
+        if (!r) r = 1;
+    }
+    return r;
+}
+
+static int run(int argc, wchar_t **argv)
+{
     if (argc < 2) return usage();
     const wchar_t *cmd = argv[1];
+    // more arguments than a command takes (or an option it does not know) were ignored: a mistake, said as one
+    // (search and batch take extra words as before; err takes words)
+    static const struct { const wchar_t *c; int most; } Most[] = {
+        { L"version", 2 }, { L"stats", 3 }, { L"channels", 3 }, { L"latest", 4 }, { L"message", 4 }, { L"xml", 4 },
+        { L"props", 3 }, { L"export", 4 }, { L"open", 4 } };
+    for (size_t i = 0; i < sizeof(Most) / sizeof(Most[0]); i++) if (!wcscmp(cmd, Most[i].c) && argc > Most[i].most) return usage();
+    if (!wcscmp(cmd, L"channels") && argc == 3 && wcscmp(argv[2], L"--all")) return usage();
     if (!wcscmp(cmd, L"version")) { wprintf(L"QuickEventSearch %ls\n", QES_VERSION_SHORT); return 0; }
     if (!wcscmp(cmd, L"index") && argc >= 3)
     {

@@ -285,7 +285,7 @@ incomplete. Narrowing with a field or the log tree first makes any search quicke
 <h2>11. Command line (qes)</h2>
 <p><code>qes.exe</code> works on index files, for scripts and tests:</p>
 <table>
-<tr><td><code>qes index &lt;file.qes&gt; [days] [threads]</code></td><td>Builds or updates an index (days 1–3650, default 90; threads 0–64, 0 = one per core)</td></tr>
+<tr><td><code>qes index &lt;file.qes&gt; [days] [threads]</code></td><td>Builds or updates an index (days 1–3650, default 90; threads 0–64, 0 = one per core). The index keeps the days given: fewer days than before drop the older events from it</td></tr>
 <tr><td><code>qes search &lt;file.qes&gt; "&lt;search&gt;" [n]</code></td><td>Searches it and shows the newest n (default 20; 0 = the count only). The filters' macros, such as <code>crash:</code>, are the window's: here they are not known</td></tr>
 <tr><td><code>qes batch &lt;file.qes&gt; &lt;searches.txt&gt;</code></td><td>Times a list of searches</td></tr>
 <tr><td><code>qes stats &lt;file.qes&gt;</code></td><td>What the index holds</td></tr>
@@ -293,14 +293,14 @@ incomplete. Narrowing with a field or the log tree first makes any search quicke
 <tr><td><code>qes export &lt;log&gt; &lt;file.evtx&gt;</code></td><td>Saves a log (a file of that name already there is an error: it is not replaced)</td></tr>
 <tr><td><code>qes open &lt;file.qes&gt; &lt;file.evtx&gt;</code></td><td>Reads a saved log into an index (one with no event that can be read is an error, and the index is left as it was)</td></tr>
 <tr><td><code>qes err &lt;code or words&gt;</code></td><td>The error code glossary (5, 0x80070005, access denied)</td></tr>
-<tr><td><code>qes crash &lt;file.qes&gt; [file.dmp | folder] [--symbols]</code></td><td>The crash analysis as text (of an index, of one dump or of a folder of dumps)</td></tr>
+<tr><td><code>qes crash &lt;file.qes&gt; [file.dmp | folder] [--symbols]</code></td><td>The crash analysis as text (of an index, of one dump or of a folder of dumps, its subfolders included)</td></tr>
 <tr><td><code>qes channels [--all]</code> · <code>latest</code> · <code>message</code> · <code>xml</code></td><td>The logs and their events, read directly (exit code 1 when the log does not exist or no longer has the event)</td></tr>
 <tr><td><code>qes version</code></td><td>The program's version</td></tr>
 </table>
 <p>Exit codes: <b>0</b> done; <b>1</b> an error, with the reason printed (on the error output; for a bad search in <code>search</code> or
 <code>batch</code>, on the search's own line of the output) (a bad search, a log that does
-not exist, an error code <code>qes err</code> does not know, an event the log no longer has, a missing file, a regular expression too costly to finish); <b>2</b> wrong
-arguments, or a number that is not a whole number in its range (the usage is printed).</p>
+not exist, an error code <code>qes err</code> does not know, an event the log no longer has, a missing file, a regular expression too costly to finish, output that cannot be written); <b>2</b> wrong
+arguments (more than a command takes, an option it does not know), or a number that is not a whole number in its range (the usage is printed).</p>
 
 <h2>12. Troubleshooting</h2>
 <ul>
