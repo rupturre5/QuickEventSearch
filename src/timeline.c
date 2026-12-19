@@ -23,6 +23,8 @@ static struct {
     TimelineStyle st;
     int64_t bin;                                // the bins' length (100 ns), aligned to local time
     int nb; int (*counts)[3]; int64_t first;    // the bins shown: errors (critical too), warnings, the rest
+    int64_t *edges;                             // bins of an hour or more: their nb + 1 edges, on the local clock
+    int64_t lfirst;                             // ... and the first one's local time (a summer day is 23 or 25 hours)
     int top;
     bool dragging, panning; int drag_x, drag_x2; int64_t pan_vlo, pan_vhi;
     int hover;                                  // the bin under the pointer, -1
@@ -39,12 +41,27 @@ static const int64_t Nice[] = { 1 * SEC, 5 * SEC, 15 * SEC, 30 * SEC, 60 * SEC, 
 
 static int D(int v) { return MulDiv(v, T.st.dpi ? T.st.dpi : 96, 96); }
 
-// Local time's offset from UTC (100 ns), for bins that start on the hour, the day.
-static int64_t local_bias(int64_t ft)
+// Local time's offset from UTC (100 ns) at a moment, for bins that start on the hour, the day.
+static int64_t local_bias(int64_t ft) { return ft_local(ft) - ft; }
+
+// A moment's local time as a SYSTEMTIME, with the offset of that moment (summer or winter), as the list shows it.
+static void local_st(int64_t ft, SYSTEMTIME *s)
 {
-    FILETIME u = { (DWORD)ft, (DWORD)(ft >> 32) }, l;
-    FileTimeToLocalFileTime(&u, &l);
-    return (((int64_t)l.dwHighDateTime << 32) | l.dwLowDateTime) - ft;
+    int64_t l = ft_local(ft);
+    FILETIME f = { (DWORD)l, (DWORD)(l >> 32) };
+    FileTimeToSystemTime(&f, s);
+}
+
+#define HOUR (3600 * 10000000LL)
+// Bin b's start (b = nb: the end of the last one).
+static int64_t edge(int b) { return T.edges ? T.edges[b] : T.first + b * T.bin; }
+// The bin of a moment, -1 before the first.
+static int bin_of(int64_t t)
+{
+    if (!T.edges) return t < T.first ? -1 : (int)((t - T.first) / T.bin);
+    int64_t l = ft_local(t);
+    if (l < T.lfirst) return t >= T.first ? 0 : -1;   // the second pass of a repeated hour at the very start
+    return (int)((l - T.lfirst) / T.bin);
 }
 
 static const COLORREF LevelColors[3] = { RGB(0xe0, 0x3b, 0x3b), RGB(0xf2, 0xa9, 0x1d), RGB(0x2f, 0x86, 0xe6) };
@@ -99,7 +116,7 @@ static void bar_rects(RECT *track, RECT *thumb)
 
 static void compute(void)
 {
-    xfree(T.counts); T.counts = NULL; T.nb = 0; T.top = 1;
+    xfree(T.counts); T.counts = NULL; T.nb = 0; T.top = 1; xfree(T.edges); T.edges = NULL;
     memset(T.heat, 0, sizeof(T.heat)); T.heat_top = 1;
     if (!T.n || T.vhi <= T.vlo) return;
     RECT p = plot_rect();
@@ -109,23 +126,38 @@ static void compute(void)
     int64_t span = T.vhi - T.vlo, bin = Nice[NNICE - 1];
     for (int k = 0; k < NNICE; k++) if (span / Nice[k] <= want) { bin = Nice[k]; break; }
     T.bin = bin;
-    int64_t bias = local_bias(T.vlo);
-    T.first = ((T.vlo + bias) / bin) * bin - bias;
-    T.nb = (int)((T.vhi - T.first) / bin) + 1;
+    if (bin < HOUR)
+    {   // under an hour: equal bins (an offset changes by whole hours, so they still start on the clock's minutes)
+        int64_t bias = local_bias(T.vlo);
+        T.first = ((T.vlo + bias) / bin) * bin - bias;
+        T.nb = (int)((T.vhi - T.first) / bin) + 1;
+    }
+    else
+    {   // an hour or more: on the local clock (a day from midnight to midnight, also on the days the clock changes)
+        T.lfirst = (ft_local(T.vlo) / bin) * bin;
+        T.nb = (int)((ft_local(T.vhi - 1) - T.lfirst) / bin) + 1;
+        if (T.nb < 1) T.nb = 1;
+        T.edges = xmalloc(((size_t)T.nb + 1) * sizeof(int64_t));
+        for (int b = 0; b <= T.nb; b++)
+        {
+            T.edges[b] = ft_from_local(T.lfirst + b * bin);
+            if (b && T.edges[b] <= T.edges[b - 1]) T.edges[b] = T.edges[b - 1] + 1;
+        }
+        T.first = T.edges[0];
+    }
     T.counts = xcalloc((size_t)T.nb, sizeof(*T.counts));
     for (int i = 0; i < T.n; i++)
     {
         int64_t t = T.t[i];
         if (t >= T.vlo && t < T.vhi)
         {
-            int b = (int)((t - T.first) / bin);
+            int b = bin_of(t);
             if (b >= 0 && b < T.nb) T.counts[b][level_series(T.lv[i])]++;
         }
         // the heat map: every event of the view, by local day of the week and hour
         if (t >= T.vlo && t < T.vhi)
         {
-            FILETIME u = { (DWORD)t, (DWORD)(t >> 32) }, l; SYSTEMTIME s;
-            FileTimeToLocalFileTime(&u, &l); FileTimeToSystemTime(&l, &s);
+            SYSTEMTIME s; local_st(t, &s);
             int d = (s.wDayOfWeek + 6) % 7;   // Monday first
             if (++T.heat[d][s.wHour] > T.heat_top) T.heat_top = T.heat[d][s.wHour];
         }
@@ -147,8 +179,7 @@ static COLORREF mix(COLORREF a, COLORREF b, double f)
 
 static void axis_label(int64_t t, int64_t step, wchar_t *out, int cap)
 {
-    FILETIME u = { (DWORD)t, (DWORD)(t >> 32) }, l; SYSTEMTIME s;
-    FileTimeToLocalFileTime(&u, &l); FileTimeToSystemTime(&l, &s);
+    SYSTEMTIME s; local_st(t, &s);
     static const wchar_t *const Mon[] = { L"Jan", L"Feb", L"Mar", L"Apr", L"May", L"Jun", L"Jul", L"Aug", L"Sep", L"Oct", L"Nov", L"Dec" };
     // steps of a month or more: the year too (a view over years would repeat the same day)
     if (step >= 91 * 86400 * SEC) swprintf(out, cap, L"%ls %d", Mon[(s.wMonth + 11) % 12], s.wYear);
@@ -165,10 +196,11 @@ static void draw_axis(HDC dc, const RECT *p)
     int room = (p->right - p->left) / D(90);
     if (room < 2) room = 2;
     for (int k = 0; k < NNICE; k++) if (span / Nice[k] <= room) { step = Nice[k]; break; }
-    int64_t bias = local_bias(T.vlo);
-    int64_t t = ((T.vlo + bias) / step + 1) * step - bias;
+    // ticks of an hour or more on the local clock (06:00 is 06:00 in summer too), shorter ones every step
+    int64_t bias = local_bias(T.vlo), lt = (ft_local(T.vlo) / step + 1) * step;
+    int64_t t = step >= HOUR ? ft_from_local(lt) : ((T.vlo + bias) / step + 1) * step - bias;
     SetTextColor(dc, T.st.dim);
-    for (; t < T.vhi; t += step)
+    for (int guard = 0; t < T.vhi && guard < 10000; guard++, t = step >= HOUR ? ft_from_local(lt += step) : t + step)
     {
         int x = x_of(t, p);
         fill(dc, x, p->bottom, x + 1, p->bottom + D(4), T.st.line);
@@ -186,8 +218,7 @@ static void draw_series(HDC dc, const RECT *p)
     {
         for (int b = 0; b < T.nb; b++)
         {
-            int64_t bt = T.first + b * T.bin;
-            int l = x_of(bt, p), r = x_of(bt + T.bin, p) - 1;
+            int l = x_of(edge(b), p), r = x_of(edge(b + 1), p) - 1;
             if (r <= l) r = l + 1;
             if (r < p->left || l > p->right) continue;
             if (l < p->left) l = p->left;
@@ -213,10 +244,10 @@ static void draw_series(HDC dc, const RECT *p)
         int n = 0;
         for (int b = 0; b < T.nb; b++)
         {
-            int64_t bt = T.first + b * T.bin;
+            int64_t bt = edge(b), bt2 = edge(b + 1);
             int v = T.counts[b][k];
             if (T.st.chart == 2) for (int j = k + 1; j < 3; j++) v += T.counts[b][j];   // stacked: this level and those drawn under it
-            int x = x_of(bt + T.bin / 2, p);
+            int x = x_of(bt + (bt2 - bt) / 2, p);
             if (x < p->left) x = p->left;
             if (x > p->right) x = p->right;
             pts[n].x = x; pts[n].y = p->bottom - (int)((double)v / T.top * h); n++;
@@ -346,8 +377,7 @@ static void paint(HDC dc, RECT rc)
     else if (T.hover >= 0 && T.hover < T.nb)
     {
         wchar_t a[32], b[32];
-        int64_t bt = T.first + T.hover * T.bin;
-        evt_format_time(bt, a, 32); evt_format_time(bt + T.bin, b, 32);
+        evt_format_time(edge(T.hover), a, 32); evt_format_time(edge(T.hover + 1), b, 32);
         int *c = T.counts[T.hover];
         swprintf(info, 200, L"%ls – %ls:  %d errors, %d warnings, %d other", a, b + 11, c[0], c[1], c[2]);
     }
@@ -423,7 +453,7 @@ static int bin_at(int x)
     RECT p = plot_rect();
     if (x < p.left || x > p.right) return -1;
     int64_t t = t_of(x, &p);
-    int b = (int)((t - T.first) / (T.bin ? T.bin : 1));
+    int b = T.bin ? bin_of(t) : -1;
     return b >= 0 && b < T.nb ? b : -1;
 }
 
@@ -585,7 +615,7 @@ static LRESULT CALLBACK timeline_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         {
             InvalidateRect(h, NULL, FALSE);
             int k = bin_at(a);
-            if (k >= 0) notify(TLN_CLICK, T.first + k * T.bin, T.first + (k + 1) * T.bin, pt);
+            if (k >= 0) notify(TLN_CLICK, edge(k), edge(k + 1), pt);
         }
         return 0;
     }

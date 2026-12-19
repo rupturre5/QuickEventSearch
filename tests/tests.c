@@ -214,6 +214,18 @@ int main(void)
                 }
         check(ok, "a time the clock skips is a range of nothing, not reversed");
     }
+    {
+        // the local clock of every hour of 2025 and back (the timeline's bars): the same moment, but for the second
+        // pass of an hour the clock repeats in autumn, which goes back to the first
+        const int64_t H = 3600LL * 10000000, y2025 = 1735689600LL * 10000000 + 116444736000000000LL;
+        int odd = 0; bool fine = true;
+        for (int k = 0; k < 8760; k++)
+        {
+            int64_t x = y2025 + k * H, back = ft_from_local(ft_local(x));
+            if (back != x) { odd++; fine &= back == x - H; }
+        }
+        check(fine && odd <= 1, "a moment on the local clock and back is the same moment (summer and winter)");
+    }
     check(count(s, L"date:past999999999days") == 7 && count(s, L"date:next999999999years") == 0, "a huge relative date is since 1601 (or until the end), not reversed");
     expect(s, L"source:\"Service Control Manager\";eventlog", 2);   // a list with a quoted value: each value
     expect(s, L"source:eventlog;\"Service Control Manager\"", 2);

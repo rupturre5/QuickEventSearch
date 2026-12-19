@@ -468,7 +468,8 @@ static void from_wer_folder(const wchar_t *root, Incidents *l)
             wer_value(t, L"Sig[0].Value", in->app, 96);
             wer_value(t, L"Sig[3].Value", in->module, 96);
             wer_value(t, L"Sig[6].Value", v, 300); in->code = (uint32_t)hex(v);
-            if (is(type, L"BEX") || is(type, L"BEX64")) { wer_value(t, L"Sig[6].Value", v, 300); in->code = (uint32_t)hex(v); if (!in->code) in->code = 0xC0000409; }
+            if (is(type, L"BEX") || is(type, L"BEX64")) { wer_value(t, L"Sig[7].Value", v, 300);   // BEX: Sig[6] is the offset, Sig[7] the code
+                                                      in->code = (uint32_t)hex(v); if (!in->code) in->code = 0xC0000409; }
         }
         xfree(t);
     } while (FindNextFileW(h, &fd));

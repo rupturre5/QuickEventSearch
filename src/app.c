@@ -464,8 +464,8 @@ static void tell(const wchar_t *text)
 
 static void show_status(void)
 {
+    if (notice[0] && GetTickCount64() < notice_until) { status(L"%ls", notice); return; }   // in every view
     if (view_mode == 2) { status(L"Error codes: %d of %d.", nghits_shown(), err_count()); return; }   // the glossary's own count
-    if (notice[0] && GetTickCount64() < notice_until) { status(L"%ls", notice); return; }
     if (search_error[0] && view_mode == 0) { status(L"%ls", search_error); status_bad = true; return; }   // until the search is fixed
     if (search_partial && view_mode == 0)
     {
@@ -1880,7 +1880,11 @@ static void code_lookup(void)
         err_codes_in(t, q, 300);
         xfree(t);
     }
-    else return;
+    else
+    {   // in Error codes it did nothing and said nothing
+        tell(L"That looks up the codes of an event (in Events) or of a finding (in CrashForensics).");
+        return;
+    }
     if (!q[0])
     {
         wcscpy_s(notice, 200, view_mode ? L"This finding has no error code." : L"No error code was found in this event.");
@@ -1940,7 +1944,14 @@ static void command(int id)
     if (view_mode && (id == CMD_PROPERTIES || id == CMD_COPY || id == CMD_COPY_XML || id == CMD_FILTER_SOURCE || id == CMD_FILTER_ID ||
                       id == CMD_AROUND || id == CMD_EXPORT_CSV || id == CMD_EXPORT_XML || id == CMD_REPORT))
     {
-        status(L"That acts on an event of the Events list: open Events (Ctrl+Shift+E) and choose one.");
+        tell(L"That acts on an event of the Events list: open Events (Ctrl+Shift+E) and choose one.");   // kept a few seconds
+        return;
+    }
+    // in Events with no event chosen, the Actions pane's event actions (the menus grey them) did nothing and said nothing
+    if (view_mode == 0 && selected_hit() < 0 && (id == CMD_PROPERTIES || id == CMD_COPY || id == CMD_COPY_XML ||
+                                                 id == CMD_FILTER_SOURCE || id == CMD_FILTER_ID || id == CMD_AROUND))
+    {
+        tell(L"Choose an event in the list first.");
         return;
     }
     switch (id)

@@ -50,6 +50,16 @@ static Count *tally(const Store *s, const int *hits, int n, int kind, int *out)
     return c;
 }
 
+// The report's bars: on the local clock when an hour or more long (r_l0: the first one's local time), else equal.
+static bool r_local; static int64_t r_l0, r_b0, r_bin;
+static int64_t r_edge(int64_t i) { return r_local ? ft_from_local(r_l0 + r_bin * i) : r_b0 + r_bin * i; }
+static int r_bin_of(int64_t t)
+{
+    if (!r_local) return t < r_b0 ? -1 : (int)((t - r_b0) / r_bin);
+    int64_t l = ft_local(t);
+    return l < r_l0 ? (t >= r_b0 ? 0 : -1) : (int)((l - r_l0) / r_bin);
+}
+
 static void span_text(int64_t bin, wchar_t *out, int cap)
 {
     int64_t s = bin / 10000000;
@@ -91,10 +101,24 @@ bool report_timeline(const ReportInfo *ri, const wchar_t *path, bool pdf, wchar_
     { int (*tb)[3]; timeline_bins(&b0, &bin, &tb); xfree(tb); }
     if (bin <= 0) bin = 3600LL * 10000000;
     while (first && (last - first) / bin > 2000) bin *= 2;   // a bar size the range allows
-    int64_t bias = 0;   // the bars start on the local clock (a day at midnight, 6 hours at 0, 6, 12, 18)
-    if (first) { FILETIME u = { (DWORD)first, (DWORD)(first >> 32) }, lt; FileTimeToLocalFileTime(&u, &lt); bias = ((int64_t)lt.dwHighDateTime << 32 | lt.dwLowDateTime) - first; }
-    b0 = first ? first - ((first + bias) % bin + bin) % bin : 0;
-    int nb = first ? (int)((last - b0) / bin) + 1 : 0;
+    // the bars start on the local clock (a day at midnight, 6 hours at 0, 6, 12, 18), with each moment's offset:
+    // bars of an hour or more are counted on the local clock (in summer too; a day the clock changes is 23 or 25
+    // hours), shorter ones are equal
+    int nb = 0;
+    r_local = bin >= 3600LL * 10000000; r_bin = bin;
+    if (first && r_local)
+    {
+        r_l0 = (ft_local(first) / bin) * bin; b0 = r_b0 = ft_from_local(r_l0);
+        nb = (int)((ft_local(last) - r_l0) / bin) + 1;
+    }
+    else if (first)
+    {
+        int64_t bias = ft_local(first) - first;
+        b0 = r_b0 = first - ((first + bias) % bin + bin) % bin;
+        nb = (int)((last - b0) / bin) + 1;
+    }
+    else b0 = r_b0 = 0;
+    if (nb < 0) nb = 0;
     bins = xcalloc((size_t)(nb ? nb : 1), sizeof(*bins));
     int heat[7][24]; memset(heat, 0, sizeof(heat));
     for (int k = 0; k < ri->nhits; k++)
@@ -103,10 +127,10 @@ bool report_timeline(const ReportInfo *ri, const wchar_t *path, bool pdf, wchar_
         if (e >= s->n) continue;
         int l = s->level[e], c = l == 1 || l == 2 ? 0 : l == 3 ? 1 : 2;
         int64_t t = s->time[e];
-        int i = (int)((t - b0) / bin);
+        int i = r_bin_of(t);
         if (i >= 0 && i < nb) bins[i][c]++;
-        FILETIME u = { (DWORD)t, (DWORD)(t >> 32) }, lt; SYSTEMTIME st;
-        FileTimeToLocalFileTime(&u, &lt); FileTimeToSystemTime(&lt, &st);
+        int64_t lt64 = ft_local(t); FILETIME lt = { (DWORD)lt64, (DWORD)(lt64 >> 32) }; SYSTEMTIME st;
+        FileTimeToSystemTime(&lt, &st);
         heat[(st.wDayOfWeek + 6) % 7][st.wHour]++;   // Monday first, as the timeline
     }
     int nsrc, nid, nlog;
@@ -148,7 +172,7 @@ bool report_timeline(const ReportInfo *ri, const wchar_t *path, bool pdf, wchar_
         for (int i = 0; i < nb; i++)
         {
             wchar_t f[32], u[32];
-            evt_format_time(b0 + bin * i, f, 32); evt_format_time(b0 + bin * (i + 1), u, 32);
+            evt_format_time(r_edge(i), f, 32); evt_format_time(r_edge(i + 1), u, 32);
             swprintf(t, 400, L"%ls,%ls,%d,%d,%d,%d\r\n", f, u, bins[i][0], bins[i][1], bins[i][2], bins[i][0] + bins[i][1] + bins[i][2]);
             wb_add(&b, t);
         }
@@ -211,7 +235,7 @@ bool report_timeline(const ReportInfo *ri, const wchar_t *path, bool pdf, wchar_
         if (nb)
         {
             wchar_t f[32], u[32];
-            evt_format_time(b0, f, 32); evt_format_time(b0 + bin * nb, u, 32);
+            evt_format_time(r_edge(0), f, 32); evt_format_time(r_edge(nb), u, 32);
             pdf_text(p, L, cy + ch + 11, f, 7.5, PDF_REGULAR, Dim);
             pdf_text(p, R - pdf_width(u, -1, 7.5, PDF_REGULAR), cy + ch + 11, u, 7.5, PDF_REGULAR, Dim);
         }
@@ -229,7 +253,7 @@ bool report_timeline(const ReportInfo *ri, const wchar_t *path, bool pdf, wchar_
             for (int i = 0; i < norder; i++)
             {
                 int q = order[i]; wchar_t f[32], c1[16], c2[16], c3[16], c4[16];
-                evt_format_time(b0 + bin * q, f, 32);
+                evt_format_time(r_edge(q), f, 32);
                 swprintf(c1, 16, L"%d", bins[q][0] + bins[q][1] + bins[q][2]); swprintf(c2, 16, L"%d", bins[q][0]); swprintf(c3, 16, L"%d", bins[q][1]); swprintf(c4, 16, L"%d", bins[q][2]);
                 const wchar_t *cells[5] = { f, c1, c2, c3, c4 };
                 pdf_row(p, bx, 5, cells, 8.5, PDF_REGULAR, (COLORREF)-1);

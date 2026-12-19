@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.9.3
+## Status: 1.9.4
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -200,7 +200,13 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
 - **Since 1.9.3:** a time the clock skips when it goes forward in spring (`date:2025-03-30T03` here) is a range of
   nothing, not "the range is reversed", and a range ending in it ends where the skip ends; an accent typed as a mark of
   its own after the letter (e + U+0301, as text pasted from a Mac has it) is ignored as é is.
-- **Tests:** `build-native.cmd test`: 192 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Since 1.9.4:** the timeline's bars, axis and heat map and the timeline report use each moment's own offset
+  (summer or winter time), as the event list does: in a winter every summer event sat an hour early, and bars of an
+  hour or more now follow the local clock across a change (a day is midnight to midnight, 23 or 25 hours); in
+  CrashForensics and Error codes the note that an action needs an event of the Events list stays a few seconds, and
+  Look up codes in Error codes says what it does; in Events with no event chosen, the Actions pane's event actions say
+  so; a WER BEX report's exception code is read from its own field (it took the offset).
+- **Tests:** `build-native.cmd test`: 193 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan

@@ -243,6 +243,38 @@ int64_t local_to_unix(LocalTime t)
     return lo;
 }
 
+// The local clock at a UTC FILETIME, as a FILETIME-like number: with the offset of that moment (summer or winter
+// time), as the event list shows it, not today's (FileTimeToLocalFileTime put every summer event an hour early in a
+// winter). Offsets change on the hour: one per hour, kept for the next call (the events come in time order).
+int64_t ft_local(int64_t ft)
+{
+    static __declspec(thread) int64_t c_hour = -1, c_off;
+    const int64_t H = 3600LL * 10000000;
+    int64_t hr = ft >= 0 ? ft / H : -1;
+    if (hr < 0) return ft;
+    if (hr != c_hour)
+    {
+        int64_t base = hr * H;
+        FILETIME u = { (DWORD)base, (DWORD)(base >> 32) }, lf; SYSTEMTIME st, lt;
+        if (!FileTimeToSystemTime(&u, &st) || !SystemTimeToTzSpecificLocalTime(NULL, &st, &lt) || !SystemTimeToFileTime(&lt, &lf)) return ft;
+        c_off = (((int64_t)lf.dwHighDateTime << 32) | lf.dwLowDateTime) - base; c_hour = hr;
+    }
+    return ft + c_off;
+}
+
+// Back: the UTC FILETIME of a time on the local clock. A time the clock skips is the end of the skip; one it repeats
+// in autumn, its first pass (so that the hour that repeats is one bar of two hours).
+int64_t ft_from_local(int64_t lft)
+{
+    FILETIME lf = { (DWORD)lft, (DWORD)(lft >> 32) }; SYSTEMTIME l;
+    if (lft < 0 || !FileTimeToSystemTime(&lf, &l)) return lft;
+    LocalTime t = { l.wYear, l.wMonth, l.wDay, l.wHour, l.wMinute, l.wSecond };
+    int64_t u = local_to_unix(t);
+    if (u == INT64_MIN) return lft - (ft_local(lft) - lft);
+    if (unix_local_key(u - 3600) == local_key(t)) u -= 3600;
+    return u * 10000000 + 116444736000000000LL + lft % 10000000;
+}
+
 int date_order(void)
 {
     wchar_t v[8]; DWORD size = sizeof(v);

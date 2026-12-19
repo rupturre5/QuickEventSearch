@@ -43,6 +43,8 @@ bool w_wildcard(const wchar_t *p, int plen, const wchar_t *s, int slen);
 // Local date and time <-> unix seconds (UTC), with the Windows time zone rules of that year.
 typedef struct { int y, mo, d, h, mi, s; } LocalTime;
 int64_t local_to_unix(LocalTime t);
+int64_t ft_local(int64_t ft);          // a UTC FILETIME on the local clock, with that moment's offset
+int64_t ft_from_local(int64_t lft);    // and back
 LocalTime local_now(void);
 int64_t days_from_civil(int y, int m, int d);
 void civil_from_days(int64_t z, int *y, int *m, int *d);
