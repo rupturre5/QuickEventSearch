@@ -2001,10 +2001,18 @@ static void command(int id)
         break;
     case CMD_SETTINGS: case CMD_SETTINGS2:
     {
-        int action = 0;
+        int action = 0, before = S.retention_days;
         if (dlg_settings(hwnd, &t, &S, index_path, &action))
         {
             InterlockedExchange(&retention_days, S.retention_days);
+            // more days: an update reads only the events after the newest it has, so the older ones were never read
+            // (365 days kept the 90 it had); the index is read again once for the days asked
+            if (S.retention_days > before && action == 0)
+            {
+                action = 1;
+                wchar_t m[160]; swprintf(m, 160, L"Reading the events of the last %d days: the index is built again.", S.retention_days);
+                tell(m);
+            }
             apply_theme(); build_columns(); build_menu(); register_hotkey(); search();
             if (action == 1) { InterlockedExchange(&rebuild_requested, 1); SetEvent(wake_indexer); }
             if (action == 2) restart_as_admin();

@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.9.6
+## Status: 1.9.7
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -214,6 +214,10 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   Security log says it needs administrator rights, not "error 15000" or "error 5"; output that cannot be written (a
   full disk, a closed output) ends with exit code 1; the guide says `qes index` with fewer days drops older events and
   `qes crash` with a folder looks in its subfolders too.
+- **Since 1.9.7:** more days in Settings (Keep events of the last N days) read the index again once, so the older
+  events are found (an update reads only the events after the newest the index has: 365 days kept the 90 it had); the
+  guide says `qes index` with more days needs a new index, how to find a `"`, that a phrase does not run across a line
+  break, that every field takes a `;` list, and that an event without a task category has the category None.
 - **Tests:** `build-native.cmd test`: 193 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 

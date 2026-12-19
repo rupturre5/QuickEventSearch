@@ -97,7 +97,7 @@ the critical events with ID 41, and also the events whose text holds both words;
 <tr><td><code>disk error</code></td><td>Events with both words</td></tr>
 <tr><td><code>id:41 | id:6008</code></td><td>Either (OR binds tighter than AND)</td></tr>
 <tr><td><code>service !log:system</code></td><td>“service” outside the System log</td></tr>
-<tr><td><code>"failed to start"</code></td><td>The exact phrase</td></tr>
+<tr><td><code>"failed to start"</code></td><td>The exact phrase (a line break in a message is not a space: a phrase does not run across one; a <code>\</code> is a plain character, and a <code>"</code> itself is found with <code>?</code>, as in <code>"?C:\Program Files*"</code>)</td></tr>
 <tr><td><code>level:critical;error date:today</code></td><td>Today's errors and critical events</td></tr>
 <tr><td><code>source:kernel-power id:41</code></td><td>Unexpected shutdowns</td></tr>
 <tr><td><code>log:security id:4625 date:past7days</code></td><td>Failed sign-ins of the last week</td></tr>
@@ -119,7 +119,7 @@ Windows Update, Installs, PowerShell, Disks and storage, Network. Each has a <b>
 <code>bsod:</code>, <code>boot:</code>, <code>logon:</code> in a search; <code>crash:notepad</code> means both. Add your
 own with Search › Add to filters, change them in Organize filters. Deleting a built-in filter asks first (its macro stops working); Restore defaults asks, then puts the built-in filters back in place of the list: your own filters are removed too (Cancel in that window keeps them). A name's spaces at either end are dropped, so two names that differ only by them are refused as the same.</p>
 <p><b>When</b> limits the search to the last hour, 4 hours, day, week or year. The index keeps 90 days by default; for
-Last year set <i>Keep events of the last 365 days</i> in Settings.</p>
+Last year set <i>Keep events of the last 365 days</i> in Settings (more days than before read the index again, once).</p>
 <p><b>History</b> (Ctrl+H) keeps the searches you used; Back and Forward (Alt+Left, Alt+Right) move between them.
 <b>Bookmarks</b> (Ctrl+D to add, Ctrl+Shift+B to organize) remember a search with its filter and sort order, and
 appear in the Bookmarks menu. Adding one with the name of a bookmark you have asks first whether to replace it.</p>
@@ -262,7 +262,7 @@ the days kept are dropped; F5 updates at once; Rebuild the index reads everythin
 <tr><td><code>* ?</code></td><td>Wildcards, also inside quotes (<code>"st?rt"</code> is a wildcard; for a literal <code>?</code> or <code>*</code> use <code>regex:</code> with <code>\?</code> or <code>\*</code>)</td></tr>
 <tr><td><code>id:</code></td><td><code>4624</code>, <code>4624;4625</code>, <code>4624-4634</code>, <code>&gt;4000</code></td></tr>
 <tr><td><code>level:</code></td><td>critical, error, warning, information, verbose, or 1–5. An event's own level 0, or a provider's own level above 5, is shown and found as Information; <code>level:0</code> or <code>level:16</code> finds that number alone</td></tr>
-<tr><td><code>source:</code> <code>log:</code> <code>task:</code></td><td>Source (provider), log (channel), task category</td></tr>
+<tr><td><code>source:</code> <code>log:</code> <code>task:</code></td><td>Source (provider), log (channel), task category (an event without one has the task category <i>None</i>, as Event Viewer shows). Every field takes a list: <code>source:a;"b c"</code> is either</td></tr>
 <tr><td><code>msg:</code> <code>data:</code></td><td>Only in the message, only in the event data</td></tr>
 <tr><td><code>user:</code> <code>computer:</code> <code>pid:</code> <code>record:</code></td><td>Account, computer, process ID, record number</td></tr>
 <tr><td><code>date:</code></td><td><code>today</code>, <code>yesterday</code>, <code>thisweek</code>, <code>lastmonth</code>,
@@ -285,7 +285,7 @@ incomplete. Narrowing with a field or the log tree first makes any search quicke
 <h2>11. Command line (qes)</h2>
 <p><code>qes.exe</code> works on index files, for scripts and tests:</p>
 <table>
-<tr><td><code>qes index &lt;file.qes&gt; [days] [threads]</code></td><td>Builds or updates an index (days 1–3650, default 90; threads 0–64, 0 = one per core). The index keeps the days given: fewer days than before drop the older events from it</td></tr>
+<tr><td><code>qes index &lt;file.qes&gt; [days] [threads]</code></td><td>Builds or updates an index (days 1–3650, default 90; threads 0–64, 0 = one per core). The index keeps the days given: fewer days than before drop the older events from it; more days than an index was made with need a new index (an update reads only the events after the newest it has)</td></tr>
 <tr><td><code>qes search &lt;file.qes&gt; "&lt;search&gt;" [n]</code></td><td>Searches it and shows the newest n (default 20; 0 = the count only). The filters' macros, such as <code>crash:</code>, are the window's: here they are not known</td></tr>
 <tr><td><code>qes batch &lt;file.qes&gt; &lt;searches.txt&gt;</code></td><td>Times a list of searches</td></tr>
 <tr><td><code>qes stats &lt;file.qes&gt;</code></td><td>What the index holds</td></tr>
