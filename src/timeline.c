@@ -141,7 +141,7 @@ static void compute(void)
         for (int b = 0; b <= T.nb; b++)
         {
             T.edges[b] = ft_from_local(T.lfirst + b * bin);
-            if (b && T.edges[b] <= T.edges[b - 1]) T.edges[b] = T.edges[b - 1] + 1;
+            if (b && T.edges[b] < T.edges[b - 1]) T.edges[b] = T.edges[b - 1];   // the hour the clock skips: a bin of no time
         }
         T.first = T.edges[0];
     }
@@ -245,6 +245,7 @@ static void draw_series(HDC dc, const RECT *p)
         for (int b = 0; b < T.nb; b++)
         {
             int64_t bt = edge(b), bt2 = edge(b + 1);
+            if (bt2 <= bt) continue;   // the hour the clock skips: no point (it drew a dip to 0 between two bars)
             int v = T.counts[b][k];
             if (T.st.chart == 2) for (int j = k + 1; j < 3; j++) v += T.counts[b][j];   // stacked: this level and those drawn under it
             int x = x_of(bt + (bt2 - bt) / 2, p);
@@ -379,7 +380,8 @@ static void paint(HDC dc, RECT rc)
         wchar_t a[32], b[32];
         evt_format_time(edge(T.hover), a, 32); evt_format_time(edge(T.hover + 1), b, 32);
         int *c = T.counts[T.hover];
-        swprintf(info, 200, L"%ls – %ls:  %d errors, %d warnings, %d other", a, b + 11, c[0], c[1], c[2]);
+        // the end's date too when it is another day (a bar of a day read "00:00:00 – 00:00:00")
+        swprintf(info, 200, L"%ls – %ls:  %d errors, %d warnings, %d other", a, wcsncmp(a, b, 10) ? b : b + 11, c[0], c[1], c[2]);
     }
     else
     {

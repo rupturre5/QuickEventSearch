@@ -100,7 +100,13 @@ bool report_timeline(const ReportInfo *ri, const wchar_t *path, bool pdf, wchar_
     int64_t b0, bin; int (*bins)[3];
     { int (*tb)[3]; timeline_bins(&b0, &bin, &tb); xfree(tb); }
     if (bin <= 0) bin = 3600LL * 10000000;
-    while (first && (last - first) / bin > 2000) bin *= 2;   // a bar size the range allows
+    {   // a bar size the range allows, of the timeline's round sizes (doubling gave 5 min 20 s)
+        static const int64_t Round[] = { 1, 5, 15, 30, 60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400,
+                                         2 * 86400, 7 * 86400, 14 * 86400, 30 * 86400, 91 * 86400, 365 * 86400 };
+        int k = 0, n = (int)(sizeof(Round) / sizeof(Round[0]));
+        while (k < n - 1 && (Round[k] * 10000000 < bin || (first && (last - first) / (Round[k] * 10000000) > 2000))) k++;
+        bin = Round[k] * 10000000;
+    }
     // the bars start on the local clock (a day at midnight, 6 hours at 0, 6, 12, 18), with each moment's offset:
     // bars of an hour or more are counted on the local clock (in summer too; a day the clock changes is 23 or 25
     // hours), shorter ones are equal
@@ -172,6 +178,7 @@ bool report_timeline(const ReportInfo *ri, const wchar_t *path, bool pdf, wchar_
         for (int i = 0; i < nb; i++)
         {
             wchar_t f[32], u[32];
+            if (r_edge(i + 1) <= r_edge(i)) continue;   // the hour the clock skips: no row of no time
             evt_format_time(r_edge(i), f, 32); evt_format_time(r_edge(i + 1), u, 32);
             swprintf(t, 400, L"%ls,%ls,%d,%d,%d,%d\r\n", f, u, bins[i][0], bins[i][1], bins[i][2], bins[i][0] + bins[i][1] + bins[i][2]);
             wb_add(&b, t);

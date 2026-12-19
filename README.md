@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.9.7
+## Status: 1.9.8
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -218,6 +218,11 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   events are found (an update reads only the events after the newest the index has: 365 days kept the 90 it had); the
   guide says `qes index` with more days needs a new index, how to find a `"`, that a phrase does not run across a line
   break, that every field takes a `;` list, and that an event without a task category has the category None.
+- **Since 1.9.8:** Save All Events As (and Clear Log's copy) over a file that exists saves under a name of its own
+  first and replaces the old file only once the new one is whole (a save that failed, such as Security without
+  administrator rights, had deleted the old file); the hour the clock skips in spring is no row in the timeline report
+  and no dip to 0 in the line and area charts; the report's bars are of the timeline's round sizes (doubling gave
+  5 min 20 s); pointing at a bar of a day or more shows the end's date too.
 - **Tests:** `build-native.cmd test`: 193 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 

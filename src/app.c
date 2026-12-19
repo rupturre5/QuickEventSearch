@@ -1472,6 +1472,19 @@ static void log_properties(void)
     xfree(text);
 }
 
+// A file to write before it replaces path (a log is saved under it, then put in place): the old file is deleted only
+// once the new one is whole (a save that failed, Security without rights, had deleted it already).
+static void temp_beside(const wchar_t *path, wchar_t *tmp)
+{
+    swprintf(tmp, MAX_PATH + 32, L"%ls.%lu.saving.evtx", path, GetCurrentProcessId());
+}
+static bool put_in_place(const wchar_t *tmp, const wchar_t *path, wchar_t *err, int cap)
+{
+    if (MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING)) return true;
+    swprintf(err, cap, L"The log was saved as %ls but could not replace %ls (error %lu).", tmp, path, GetLastError());
+    return false;
+}
+
 static void save_log(void)
 {
     bool saved;
@@ -1480,9 +1493,13 @@ static void save_log(void)
     wchar_t path[MAX_PATH], name[260];
     swprintf(name, 260, L"%ls.evtx", log);
     if (!file_dialog(true, L"Event files (*.evtx)\0*.evtx\0", L"evtx", name, path)) return;
-    DeleteFileW(path);   // EvtExportLog does not overwrite
-    wchar_t err[400];
-    if (evt_export_log(log, NULL, path, err, 400)) status(L"%ls saved in %ls", log, path);
+    // EvtExportLog does not overwrite: to a name of its own, then in place of the old file
+    wchar_t err[600], tmp[MAX_PATH + 32];
+    temp_beside(path, tmp); DeleteFileW(tmp);
+    bool ok = evt_export_log(log, NULL, tmp, err, 600);
+    if (!ok) DeleteFileW(tmp);
+    else ok = put_in_place(tmp, path, err, 600);
+    if (ok) status(L"%ls saved in %ls", log, path);
     else MessageBoxW(hwnd, err, L"Save All Events As", MB_ICONWARNING);
 }
 
@@ -1499,11 +1516,16 @@ static void clear_log(void)
     {
         swprintf(name, 260, L"%ls.evtx", log);
         if (!file_dialog(true, L"Event files (*.evtx)\0*.evtx\0", L"evtx", name, path)) return;
-        DeleteFileW(path);
     }
-    wchar_t err[400];
-    if (evt_clear_log(log, path[0] ? path : NULL, err, 400)) { status(L"%ls was cleared.", log); SetEvent(wake_indexer); }
-    else MessageBoxW(hwnd, err, L"Clear Log", MB_ICONWARNING);
+    // the copy is saved under a name of its own first: a failed clear leaves an old file of that name as it was
+    wchar_t err[600], tmp[MAX_PATH + 32] = L"";
+    if (path[0]) { temp_beside(path, tmp); DeleteFileW(tmp); }
+    if (evt_clear_log(log, tmp[0] ? tmp : NULL, err, 600))
+    {
+        if (tmp[0] && !put_in_place(tmp, path, err, 600)) MessageBoxW(hwnd, err, L"Clear Log", MB_ICONWARNING);
+        status(L"%ls was cleared.", log); SetEvent(wake_indexer);
+    }
+    else { if (tmp[0]) DeleteFileW(tmp); MessageBoxW(hwnd, err, L"Clear Log", MB_ICONWARNING); }
 }
 
 static void remove_saved(void)
