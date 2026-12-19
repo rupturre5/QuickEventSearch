@@ -445,6 +445,12 @@ int main(void)
         n = err_find(L"0x124", hits, 64);
         bool bc = false; for (int k = 0; k < n; k++) bc |= err_get(hits[k])->kind == ERR_BUGCHECK && !strcmp(err_get(hits[k])->name, "WHEA_UNCORRECTABLE_ERROR");
         check(bc, "0x124 is the bug check WHEA_UNCORRECTABLE_ERROR");
+        n = err_find(L"bad", hits, 64);
+        bool badf = false; for (int k = 0; k < n; k++) badf |= !strcmp(err_get(hits[k])->name, "ERROR_BAD_FORMAT");
+        check(n > 3 && badf, "a short word of the letters a-f (bad) is a word, not a hex number");
+        n = err_find(L"C0000005", hits, 64);
+        av = false; for (int k = 0; k < n; k++) av |= !strcmp(err_get(hits[k])->name, "STATUS_ACCESS_VIOLATION");
+        check(av, "8 hex digits without 0x are still a number");
         n = err_find(L"access_denied", hits, 64);
         check(n > 3, "a name part finds codes");
         n = err_find(L"e_fail", hits, 64);

@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.9.1
+## Status: 1.9.2
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -192,7 +192,12 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   finds the copy running on it (two copies shared one index); `qes crash` with a folder counts only the dumps it can
   read and names the others (a text file named .dmp counted as a dump); `qes batch` skips lines of spaces and indented
   `#` lines too.
-- **Tests:** `build-native.cmd test`: 187 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Since 1.9.2:** Add to bookmarks asks before it replaces a bookmark of the same name (it replaced it unasked);
+  `qes err` reads a short word of the letters a-f (`bad`, `cafe`) as a word, not a hex number (only 8 hex digits
+  without `0x` are a number); `qes export` of a log that does not exist says so as `props` does; `qes index ""` is a
+  usage error at once; the guide says a regular expression ignores case but not accents, and that `*` and `?` are
+  wildcards inside quotes too.
+- **Tests:** `build-native.cmd test`: 189 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan

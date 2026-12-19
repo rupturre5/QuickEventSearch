@@ -214,8 +214,9 @@ static bool parse_number(const wchar_t *s, int n, uint32_t *v)
         if (*end || !t[2] || x > 0xFFFFFFFFull) return false;
         *v = (uint32_t)x; return true;
     }
+    // without 0x, hex only as 8 digits (80070005, C0000005): a shorter word of the letters a-f (bad, cafe) is a word
     bool hexy = n == 8;
-    for (int k = 0; k < n; k++) if (!iswxdigit(t[k])) return false; else if (!iswdigit(t[k])) hexy = true;
+    for (int k = 0; k < n; k++) if (!iswxdigit(t[k]) || (!hexy && !iswdigit(t[k]))) return false;
     unsigned long long x = wcstoull(t, &end, hexy ? 16 : 10);
     if (*end || x > 0xFFFFFFFFull) return false;
     *v = (uint32_t)x; return true;

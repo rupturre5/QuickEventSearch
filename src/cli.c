@@ -118,6 +118,7 @@ int wmain(int argc, wchar_t **argv)
         if (argc > 3 && !number_arg(argv[3], 1, 3650, &days)) return usage();
         if (argc > 4 && !number_arg(argv[4], 0, 64, &threads)) return usage();
         if (argc > 5) return usage();
+        if (!argv[2][0]) return usage();   // an empty index name failed only after the whole run
         wchar_t err[400];
         LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
         Store *s = GetFileAttributesW(argv[2]) != INVALID_FILE_ATTRIBUTES ? open_index(argv[2]) : store_new();
@@ -332,6 +333,7 @@ int wmain(int argc, wchar_t **argv)
             fwprintf(stderr, L"%ls already exists: delete it first, or give another name.\n", argv[3]);
             return 1;
         }
+        if (!log_exists(argv[2])) return 1;   // as props and latest say it, not "the channel could not be found"
         if (!evt_export_log(argv[2], NULL, argv[3], err, 400)) { fwprintf(stderr, L"%ls\n", err); return 1; }
         wprintf(L"saved %ls\n", argv[3]);
         return 0;

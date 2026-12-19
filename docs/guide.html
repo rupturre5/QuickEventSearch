@@ -87,7 +87,7 @@ split between the list and the event pane. The sizes are remembered.</p>
 
 <h2>3. Searching</h2>
 <p>Every word must be found somewhere in the event: its message, source, log, task category, event data, computer or
-user. Case and accents are ignored unless you ask (<i>cafe</i> finds <i>café</i>; Romanian ș and ț too). A number up
+user. Case and accents are ignored unless you ask (<i>cafe</i> finds <i>café</i>; Romanian ș and ț too); a regular expression ignores case but not accents. A number up
 to 65535 also finds that event ID, and a level's name (<code>critical</code>, <code>error</code>, <code>warning</code>,
 <code>information</code>, <code>verbose</code>) also finds the events of that level. So <code>critical 41</code> finds
 the critical events with ID 41, and also the events whose text holds both words; for those critical events only, write
@@ -122,7 +122,7 @@ own with Search › Add to filters, change them in Organize filters. Deleting a 
 Last year set <i>Keep events of the last 365 days</i> in Settings.</p>
 <p><b>History</b> (Ctrl+H) keeps the searches you used; Back and Forward (Alt+Left, Alt+Right) move between them.
 <b>Bookmarks</b> (Ctrl+D to add, Ctrl+Shift+B to organize) remember a search with its filter and sort order, and
-appear in the Bookmarks menu.</p>
+appear in the Bookmarks menu. Adding one with the name of a bookmark you have asks first whether to replace it.</p>
 
 <h2>5. The timeline</h2>
 <ul>
@@ -256,7 +256,7 @@ the days kept are dropped; F5 updates at once; Rebuild the index reads everythin
 <tr><td><code>a | b</code> · <code>a OR b</code></td><td>Either</td></tr>
 <tr><td><code>!a</code> · <code>NOT a</code></td><td>Not</td></tr>
 <tr><td><code>&lt; &gt;</code> · <code>( )</code></td><td>Grouping</td></tr>
-<tr><td><code>* ?</code></td><td>Wildcards</td></tr>
+<tr><td><code>* ?</code></td><td>Wildcards, also inside quotes (<code>"st?rt"</code> is a wildcard; for a literal <code>?</code> or <code>*</code> use <code>regex:</code> with <code>\?</code> or <code>\*</code>)</td></tr>
 <tr><td><code>id:</code></td><td><code>4624</code>, <code>4624;4625</code>, <code>4624-4634</code>, <code>&gt;4000</code></td></tr>
 <tr><td><code>level:</code></td><td>critical, error, warning, information, verbose, or 1–5. An event's own level 0, or a provider's own level above 5, is shown and found as Information; <code>level:0</code> or <code>level:16</code> finds that number alone</td></tr>
 <tr><td><code>source:</code> <code>log:</code> <code>task:</code></td><td>Source (provider), log (channel), task category</td></tr>

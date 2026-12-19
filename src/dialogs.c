@@ -565,6 +565,16 @@ static void ab_command(int id, int code)
         MessageBoxW(dlg, L"Give the bookmark a name.", L"Add to bookmarks", MB_OK | MB_ICONWARNING);
         return;
     }
+    for (int i = 0; i < bs->nbookmarks; i++)
+        if (!wcscmp(bs->bookmarks[i].name, name))
+        {
+            WBuf q; wb_init(&q);
+            wb_add(&q, L"A bookmark named \""); wb_add(&q, name); wb_add(&q, L"\" already exists. Replace it?");
+            int r = MessageBoxW(dlg, q.s, L"Add to bookmarks", MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2);
+            wb_free(&q);
+            if (r != IDOK) { xfree(name); SetFocus(item(ID_NAME)); return; }
+            break;
+        }
     const wchar_t *filter = bs->filter >= 0 && bs->filter < bs->nfilters ? bs->filters[bs->filter].name : NULL;
     Bookmark b = { 0 };
     b.name = name;
