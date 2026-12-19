@@ -195,6 +195,25 @@ int main(void)
     check(count(s, L"regex:<(?:\\b|S){2}pooler>") == count(s, L"regex:<(?:\\b|S)(?:\\b|S)pooler>") && count(s, L"regex:<(?:\\b|S){2}pooler>") > 0
           && count(s, L"regex:<(?:\\b|S){3}pooler>") == count(s, L"regex:<(?:\\b|S)(?:\\b|S)(?:\\b|S)pooler>"),
           "after an empty pass a missing pass may still consume ((?:\\b|e){2}rror)");
+    expect(s, L"servic\x0065\x0301", 4);          // an accent as a mark of its own (e + U+0301) is ignored as é is
+    expect(s, L"id:42..41", -1);                    // b before a: reversed
+    {
+        // a time the clock skips in spring (where this computer's time zone has one): a range of nothing, not reversed
+        bool found = false, ok = true;
+        for (int mo = 1; mo <= 12 && !found; mo++)
+            for (int d = 1; d <= 28 && !found; d++)
+                for (int h = 0; h < 23 && !found; h++)
+                {
+                    LocalTime a = { 2025, mo, d, h, 0, 0 }, b = { 2025, mo, d, h + 1, 0, 0 };
+                    if (local_to_unix(a) != local_to_unix(b)) continue;
+                    found = true;
+                    wchar_t q1[80], q2[80];
+                    swprintf(q1, 80, L"date:2025-%02d-%02dT%02d", mo, d, h);
+                    swprintf(q2, 80, L"date:2025-%02d-%02dT%02d:59", mo, d, h);
+                    ok = count(s, q1) == 0 && count(s, q2) == 0;
+                }
+        check(ok, "a time the clock skips is a range of nothing, not reversed");
+    }
     check(count(s, L"date:past999999999days") == 7 && count(s, L"date:next999999999years") == 0, "a huge relative date is since 1601 (or until the end), not reversed");
     expect(s, L"source:\"Service Control Manager\";eventlog", 2);   // a list with a quoted value: each value
     expect(s, L"source:eventlog;\"Service Control Manager\"", 2);

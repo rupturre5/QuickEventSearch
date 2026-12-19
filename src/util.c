@@ -200,6 +200,20 @@ static BOOL WINAPI init_tz_info(PINIT_ONCE o, PVOID p, PVOID *r)
     GetDynamicTimeZoneInformation(&tz_info);
     return TRUE;
 }
+// A local time as one number that orders like the time (yyyymmddhhmmss), and a Unix time's local time as such.
+static int64_t local_key(LocalTime t)
+{
+    return ((((t.y * 100LL + t.mo) * 100 + t.d) * 100 + t.h) * 100 + t.mi) * 100 + t.s;
+}
+static int64_t unix_local_key(int64_t u)
+{
+    int64_t v = u * 10000000 + 116444736000000000LL;
+    FILETIME ft = { (DWORD)v, (DWORD)(v >> 32) };
+    SYSTEMTIME st, lt;
+    if (!FileTimeToSystemTime(&ft, &st) || !SystemTimeToTzSpecificLocalTimeEx(&tz_info, &st, &lt)) return INT64_MIN;
+    LocalTime t = { lt.wYear, lt.wMonth, lt.wDay, lt.wHour, lt.wMinute, lt.wSecond };
+    return local_key(t);
+}
 int64_t local_to_unix(LocalTime t)
 {
     static INIT_ONCE tz_once = INIT_ONCE_STATIC_INIT;
@@ -212,7 +226,21 @@ int64_t local_to_unix(LocalTime t)
     FILETIME ft;
     if (!SystemTimeToFileTime(&utc, &ft)) return INT64_MIN;
     int64_t v = ((int64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
-    return (v - 116444736000000000LL) / 10000000;
+    int64_t u = (v - 116444736000000000LL) / 10000000;
+    // A time the clock skips when it goes forward (03:30 on the spring day) does not exist: Windows reads it with the
+    // standard offset, an hour after the skip, so 03:00..04:00 read as reversed and 03:30 as 04:30. It stands for the
+    // first moment that exists after it, the end of the skip: the smallest u whose local time is not before it.
+    int64_t key = local_key(t), back = unix_local_key(u);
+    if (back == INT64_MIN || back == key) return u;
+    if (back < key) return u;   // not a skipped time (cannot happen; keep Windows' answer)
+    int64_t lo = u - 3 * 3600, hi = u;   // a skip is at most a few hours
+    while (lo < hi)
+    {
+        int64_t mid = lo + (hi - lo) / 2, k = unix_local_key(mid);
+        if (k == INT64_MIN) return u;
+        if (k < key) lo = mid + 1; else hi = mid;
+    }
+    return lo;
 }
 
 int date_order(void)

@@ -256,7 +256,11 @@ static bool parse_range(const wchar_t *s, int n, IntervalFn interval, bool dash,
         int ln = dd >= 0 ? dd : dpos;
         const wchar_t *r = dd >= 0 ? s + dd + 2 : s + dpos + 1;
         int rn = dd >= 0 ? n - dd - 2 : n - dpos - 1;
-        return interval(s, ln, lo, &a) && interval(r, rn, &b, hi);
+        if (!interval(s, ln, lo, &a) || !interval(r, rn, &b, hi)) return false;
+        // reversed when b starts before a (5..4, 2026-12-16..2026-12-15): said by lo > hi. An end that is empty
+        // without being reversed (a time the clock skips, 03:00..03:59 on the spring day) is a range of nothing.
+        if (b < *lo && *lo > INT64_MIN) *hi = *lo - 1;
+        return true;
     }
     if (n >= 2 && s[0] == '>' && s[1] == '=') { if (!interval(s + 2, n - 2, lo, &a)) return false; *hi = INT64_MAX; return true; }
     if (n >= 2 && s[0] == '<' && s[1] == '=') { if (!interval(s + 2, n - 2, &a, hi)) return false; *lo = INT64_MIN; return true; }

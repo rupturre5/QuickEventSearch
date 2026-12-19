@@ -167,7 +167,16 @@ static bool pat_init(Parser *p, Pat *pt, const wchar_t *v, SearchOptions o)
     }
     pt->pat = wdupn(v, len); pt->len = len;
     if (!pt->match_case) w_lower(pt->pat, len);
-    if (!pt->match_case && !pt->diacritics) w_fold(pt->pat, len);
+    if (!pt->match_case && !pt->diacritics)
+    {
+        w_fold(pt->pat, len);
+        // an accent typed as a mark of its own after the letter (e + U+0301, as text pasted from a Mac has it): the
+        // letter alone, as for é
+        int k = 0;
+        for (int i = 0; i < len; i++) if (pt->pat[i] < 0x300 || pt->pat[i] > 0x36F) pt->pat[k++] = pt->pat[i];
+        if (k == 0 && len > 0) k = len;   // marks alone: looked for as they are
+        else { pt->pat[k] = 0; len = pt->len = k; }
+    }
     pt->wild = wcschr(pt->pat, '*') || wcschr(pt->pat, '?');
     if (pt->wild)
     {
@@ -308,9 +317,10 @@ static Node *num_node(Parser *p, int num, const wchar_t *v, const wchar_t *field
     }
     else ok = range_number(lv, (int)wcslen(lv), &n->lo, &n->hi);
     xfree(lv);
-    if (ok && n->lo >= n->hi)
+    if (ok && n->lo > n->hi)
     {
-        // 5-1 or 2026-12-16..2026-01-01: an empty range is a mistake, not "nothing found"
+        // 5-1 or 2026-12-16..2026-01-01: a reversed range is a mistake, not "nothing found" (an empty one, a time
+        // the clock skips in spring, is nothing found)
         wchar_t what[300]; swprintf(what, 300, L"%ls:%ls", field, v);
         fail(p, L"The range is reversed (the end is before the start): %ls", what);
         return n;

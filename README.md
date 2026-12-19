@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.9.2
+## Status: 1.9.3
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -197,7 +197,10 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   without `0x` are a number); `qes export` of a log that does not exist says so as `props` does; `qes index ""` is a
   usage error at once; the guide says a regular expression ignores case but not accents, and that `*` and `?` are
   wildcards inside quotes too.
-- **Tests:** `build-native.cmd test`: 189 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
+- **Since 1.9.3:** a time the clock skips when it goes forward in spring (`date:2025-03-30T03` here) is a range of
+  nothing, not "the range is reversed", and a range ending in it ends where the skip ends; an accent typed as a mark of
+  its own after the letter (e + U+0301, as text pasted from a Mac has it) is ignored as é is.
+- **Tests:** `build-native.cmd test`: 192 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 
 ## Plan
