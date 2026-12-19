@@ -9,7 +9,7 @@ C runtime is linked in (`/MT`).
 The build, the setup and the uninstaller come from [QuickSearch](https://github.com/rupturre5/quicksearch)
 (QuickSearchN), and so do its search box, shortcuts, themes and dialogs.
 
-## Status: 1.9.4
+## Status: 1.9.5
 
 - **Window:** Event Viewer's layout with bars between the panes (tree, timeline, list, event pane, Actions) that are
   dragged to resize them; the sizes, the columns, the window's place and every choice are kept in
@@ -206,6 +206,8 @@ The build, the setup and the uninstaller come from [QuickSearch](https://github.
   CrashForensics and Error codes the note that an action needs an event of the Events list stays a few seconds, and
   Look up codes in Error codes says what it does; in Events with no event chosen, the Actions pane's event actions say
   so; a WER BEX report's exception code is read from its own field (it took the offset).
+- **Since 1.9.5:** a second start with the data folder written as `\\?\C:\...` finds the copy running on it; the
+  Search menu (200 filters) and the Bookmarks menu (400 bookmarks) say how many more there are and where to find them.
 - **Tests:** `build-native.cmd test`: 193 engine tests (the index, the search language, macros, filters, time ranges, sorting, crash dumps, the error
   code glossary) and 33 setup tests (run them with no copy of the program open).
 

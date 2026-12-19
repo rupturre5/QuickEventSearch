@@ -1113,6 +1113,11 @@ static void build_menu(void)
         item(srch, CMD_FILTER + i, t.s, S.filter == i);
         wb_free(&t);
     }
+    if (S.nfilters > 200)
+    {   // the menu holds 200: the others are in the filter list by the search box (they were left out unsaid)
+        wchar_t more[120]; swprintf(more, 120, L"%d more filters: in the list by the search box", S.nfilters - 200);
+        AppendMenuW(srch, MF_STRING | MF_GRAYED, 0, more);
+    }
     AppendMenuW(srch, MF_SEPARATOR, 0, NULL);
     item(srch, CMD_ADVANCED, L"Filter Current &Log…\tCtrl+Shift+F", false);
     item(srch, CMD_ADD_FILTER, L"&Add to filters…", false);
@@ -1131,6 +1136,11 @@ static void build_menu(void)
         for (const wchar_t *c = S.bookmarks[i].name; *c; c++) { if (*c == '&') wb_addc(&t, '&'); wb_addc(&t, *c); }
         item(bm, CMD_BOOKMARK + i, t.s, false);
         wb_free(&t);
+    }
+    if (S.nbookmarks > 400)
+    {   // the menu holds 400: the others open from Organize bookmarks
+        wchar_t more[120]; swprintf(more, 120, L"%d more bookmarks: open them from Organize bookmarks", S.nbookmarks - 400);
+        AppendMenuW(bm, MF_STRING | MF_GRAYED, 0, more);
     }
 
     item(help, CMD_GUIDE, L"&User guide (PDF)", false);
@@ -3178,6 +3188,9 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmd, int show)
     // the folder as one name: full, long and without a final \ (home\ and home, a relative or 8.3 name: one folder)
     wchar_t dn[MAX_PATH * 2], ln[MAX_PATH * 2];
     if (!GetFullPathNameW(data_dir(), MAX_PATH * 2, dn, NULL)) wcscpy_s(dn, MAX_PATH * 2, data_dir());
+    // \\?\C:\x and \\?\UNC\server\x are C:\x and \\server\x (a second copy on \\?\ ran beside the first)
+    if (!wcsncmp(dn, L"\\\\?\\UNC\\", 8)) { wmemmove(dn + 2, dn + 8, wcslen(dn + 8) + 1); }
+    else if (!wcsncmp(dn, L"\\\\?\\", 4) || !wcsncmp(dn, L"\\\\.\\", 4)) wmemmove(dn, dn + 4, wcslen(dn + 4) + 1);
     if (GetLongPathNameW(dn, ln, MAX_PATH * 2) && wcslen(ln) < MAX_PATH * 2) wcscpy_s(dn, MAX_PATH * 2, ln);
     for (size_t k = wcslen(dn); k > 3 && (dn[k - 1] == '\\' || dn[k - 1] == '/'); ) dn[--k] = 0;
     uint32_t hsh = 2166136261u;
